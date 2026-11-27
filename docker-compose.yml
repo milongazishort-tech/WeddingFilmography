@@ -1,0 +1,66 @@
+version: '3.8'
+
+services:
+  # MongoDB Database Service
+  mongodb:
+    image: mongo:7.0
+    container_name: wfg-mongodb
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: rootpassword
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo_data:/data/db
+
+  # Redis Cache & Queue Service
+  redis:
+    image: redis:7.2-alpine
+    container_name: wfg-redis
+    restart: always
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+
+  # Backend Express API Server
+  backend-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: wfg-backend-api
+    restart: always
+    ports:
+      - '5000:5000'
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGODB_URI: mongodb://root:rootpassword@mongodb:27017/wedding_filmography?authSource=admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FRONTEND_URL: http://localhost:3000
+    depends_on:
+      - mongodb
+      - redis
+
+  # BullMQ Watermarking Worker Process
+  watermark-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: wfg-watermark-worker
+    restart: always
+    command: ["node", "dist/workers/watermark.worker.js"]
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://root:rootpassword@mongodb:27017/wedding_filmography?authSource=admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      - mongodb
+      - redis
+
+volumes:
+  mongo_data:
+  redis_data:
