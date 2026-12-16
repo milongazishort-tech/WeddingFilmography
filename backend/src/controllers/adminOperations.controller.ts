@@ -49,6 +49,7 @@ export class AdminOperationsController {
         success: true,
         message: 'Installment payment recorded.',
         data: {
+          booking,
           remaining_balance: booking.remaining_balance.toString(),
           payment_status: booking.payment_status
         }
@@ -71,6 +72,7 @@ export class AdminOperationsController {
         success: true,
         message: 'Payment status updated.',
         data: {
+          booking,
           remaining_balance: booking.remaining_balance.toString(),
           payment_status: booking.payment_status
         }

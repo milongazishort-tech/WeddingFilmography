@@ -104,6 +104,18 @@ export class RoomController {
     }
   }
 
+  public static async deleteRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      await RoomService.deleteRoom(req.params.id as string);
+      res.json({
+        success: true,
+        message: 'Room deleted and storage cleanup scheduled.'
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   // ==========================================
   // Client Gallery Operations
   // ==========================================
@@ -131,9 +143,13 @@ export class RoomController {
 
       // Set cookie for 24 hours
       const token = req.params.token as string;
+      const isHttps =
+        req.secure ||
+        req.headers['x-forwarded-proto'] === 'https' ||
+        (process.env.FRONTEND_URL?.startsWith('https://') ?? false);
       res.cookie(`room_session_${token}`, 'authenticated', {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: process.env.NODE_ENV === 'production' && isHttps,
         sameSite: 'lax',
         maxAge: 24 * 60 * 60 * 1000
       });

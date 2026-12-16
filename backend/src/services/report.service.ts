@@ -23,21 +23,24 @@ export class ReportService {
       const year = Number(options.year);
       if (options.month) {
         const month = Number(options.month);
-        const start = new Date(Date.UTC(year, month - 1, 1));
-        const end = new Date(Date.UTC(year, month, 0, 23, 59, 59));
+        const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
+        const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
         matchStage.event_date = { $gte: start, $lte: end };
       } else {
-        const start = new Date(Date.UTC(year, 0, 1));
-        const end = new Date(Date.UTC(year, 11, 31, 23, 59, 59));
+        const start = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+        const end = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
         matchStage.event_date = { $gte: start, $lte: end };
       }
     }
+
+    const activeBookingMatch = { ...matchStage, booking_status: { $ne: 'Rejected' } };
 
     const aggregationPipeline: any[] = [
       { $match: matchStage },
       {
         $facet: {
           overall_totals: [
+            { $match: { booking_status: { $ne: 'Rejected' } } },
             {
               $group: {
                 _id: null,
@@ -73,6 +76,7 @@ export class ReportService {
       }
     ];
 
+    void activeBookingMatch;
     const [result] = await Booking.aggregate(aggregationPipeline);
 
     const overallGroup = result?.overall_totals?.[0] || {
@@ -83,13 +87,15 @@ export class ReportService {
 
     const contractVal = parseFloat(overallGroup.total_contract_value?.toString() || '0');
     const outstandingVal = parseFloat(overallGroup.total_outstanding_balance?.toString() || '0');
-    const collectedCash = Math.max(0, contractVal - outstandingVal);
 
     const paymentsByMethod = (result?.payments_by_method || []).map((m: any) => ({
       _id: m._id,
       total_collected: parseFloat(m.total_collected?.toString() || '0'),
       transaction_count: m.transaction_count
     }));
+
+    const verifiedCashSum = paymentsByMethod.reduce((sum: number, m: any) => sum + m.total_collected, 0);
+    const collectedCash = verifiedCashSum > 0 ? verifiedCashSum : Math.max(0, contractVal - outstandingVal);
 
     // Fetch individual bookings list for table view
     const bookings = await Booking.find(matchStage)

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { api } from '@/lib/api';
+import { api, toNumericValue } from '@/lib/api';
 
 interface OverallTotals {
   total_contract_value: number;
@@ -90,6 +90,7 @@ export default function AdminReportsPage() {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch {
       alert(`Failed to export ${format.toUpperCase()} report.`);
     }
@@ -296,10 +297,10 @@ export default function AdminReportsPage() {
                     </td>
                     <td className="px-6 py-4 text-neutral-300">{b.payment_status}</td>
                     <td className="px-6 py-4 text-right text-neutral-100 font-bold">
-                      ৳{b.contract_value.toLocaleString()}
+                      ৳{toNumericValue(b.contract_value).toLocaleString()}
                     </td>
                     <td className="px-6 py-4 text-right text-amber-400 font-bold">
-                      ৳{b.remaining_balance.toLocaleString()}
+                      ৳{toNumericValue(b.remaining_balance).toLocaleString()}
                     </td>
                   </tr>
                 ))

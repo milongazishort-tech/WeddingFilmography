@@ -1,9 +1,65 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { Navbar, Footer } from '@/components/public/Layout';
-import { Camera, Film, Heart, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { HeroVideoSlider, HeroSliderVideo } from '@/components/public/HeroVideoSlider';
+import { Camera, Film, Heart, ArrowRight, CheckCircle2, Star } from 'lucide-react';
 
-export default function HomePage() {
+export const dynamic = 'force-dynamic';
+
+interface HomeCmsResponse {
+  slider_videos?: HeroSliderVideo[];
+  intro_heading?: string;
+  intro_text?: string;
+  cta_book_label?: string;
+  cta_packages_label?: string;
+  cta_book_visible?: boolean;
+  cta_packages_visible?: boolean;
+}
+
+interface PublicTestimonial {
+  _id: string;
+  client_name: string;
+  quote: string;
+  rating: number;
+}
+
+async function getHomeData(): Promise<{ home: HomeCmsResponse | null; testimonials: PublicTestimonial[] }> {
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+
+  try {
+    const [homeRes, testRes] = await Promise.all([
+      fetch(`${apiUrl}/public/home`, { cache: 'no-store' }),
+      fetch(`${apiUrl}/public/testimonials`, { cache: 'no-store' })
+    ]);
+
+    const homeJson = homeRes.ok ? await homeRes.json() : null;
+    const testJson = testRes.ok ? await testRes.json() : null;
+
+    return {
+      home: homeJson?.data || null,
+      testimonials: Array.isArray(testJson?.data) ? testJson.data : []
+    };
+  } catch {
+    return { home: null, testimonials: [] };
+  }
+}
+
+export default async function HomePage() {
+  const { home, testimonials } = await getHomeData();
+
+  const sliderVideos = [...(home?.slider_videos || [])].sort(
+    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
+  );
+  const introHeading =
+    home?.intro_heading || 'Capturing Timeless Love Stories in Pure Cinematic Brilliance';
+  const introText =
+    home?.intro_text ||
+    'We combine documentary realism with luxury film color-grading to preserve the raw, genuine emotions of your special day.';
+  const ctaPackagesLabel = home?.cta_packages_label || 'Explore 16 Packages';
+  const ctaBookLabel = home?.cta_book_label || 'Book Your Date';
+  const showPackagesCta = home?.cta_packages_visible ?? true;
+  const showBookCta = home?.cta_book_visible ?? true;
+
   const highlights = [
     {
       icon: Film,
@@ -54,32 +110,45 @@ export default function HomePage() {
       <Navbar />
 
       {/* Hero Cinematic Section */}
-      <section className="relative w-full py-28 md:py-36 px-4 sm:px-6 lg:px-8 flex flex-col items-center justify-center text-center bg-gradient-to-b from-[#141414] via-[#0D0D0D] to-[#0D0D0D] border-b border-zinc-800">
+      <section className="relative w-full py-24 md:py-32 px-4 sm:px-6 lg:px-8 flex flex-col items-center justify-center text-center bg-gradient-to-b from-[#141414] via-[#0D0D0D] to-[#0D0D0D] border-b border-zinc-800">
         <span className="inline-block px-4 py-1.5 rounded-full text-xs font-semibold uppercase tracking-widest bg-[#D4AF37]/10 text-[#D4AF37] border border-[#D4AF37]/20 mb-6">
           Premium Wedding Cinema & Photography
         </span>
         <h1 className="text-4xl sm:text-6xl md:text-7xl font-serif font-bold tracking-tight text-white max-w-4xl leading-tight">
-          Capturing Timeless Love Stories in Pure Cinematic Brilliance
+          {introHeading}
         </h1>
         <p className="mt-6 text-lg sm:text-xl text-zinc-400 max-w-2xl leading-relaxed">
-          We combine documentary realism with luxury film color-grading to preserve the raw, genuine emotions of your special day.
+          {introText}
         </p>
 
         <div className="mt-10 flex flex-col sm:flex-row gap-4">
-          <Link
-            href="/packages"
-            className="px-8 py-3.5 rounded-full bg-[#D4AF37] hover:bg-[#C59B27] text-black font-semibold text-base transition shadow-xl shadow-[#D4AF37]/20 flex items-center justify-center gap-2"
-          >
-            Explore 16 Packages <ArrowRight className="w-4 h-4" />
-          </Link>
+          {showPackagesCta && (
+            <Link
+              href="/packages"
+              className="px-8 py-3.5 rounded-full bg-[#D4AF37] hover:bg-[#C59B27] text-black font-semibold text-base transition shadow-xl shadow-[#D4AF37]/20 flex items-center justify-center gap-2"
+            >
+              {ctaPackagesLabel} <ArrowRight className="w-4 h-4" />
+            </Link>
+          )}
+          {showBookCta && (
+            <Link
+              href="/book"
+              className="px-8 py-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700 font-semibold text-base transition flex items-center justify-center"
+            >
+              {ctaBookLabel}
+            </Link>
+          )}
           <Link
             href="/portfolio"
-            className="px-8 py-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700 font-semibold text-base transition flex items-center justify-center"
+            className="px-8 py-3.5 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 font-semibold text-base transition flex items-center justify-center"
           >
             Watch Films
           </Link>
         </div>
       </section>
+
+      {/* Dynamic CMS YouTube Slider Showcase */}
+      {sliderVideos.length > 0 && <HeroVideoSlider videos={sliderVideos} />}
 
       {/* Highlights / Features */}
       <section className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -205,6 +274,32 @@ export default function HomePage() {
           </Link>
         </div>
       </section>
+
+      {/* Dynamic Client Testimonials */}
+      {testimonials.length > 0 && (
+        <section className="py-20 px-4 sm:px-6 lg:px-8 bg-[#121212] border-t border-zinc-800">
+          <div className="max-w-7xl mx-auto">
+            <div className="text-center max-w-2xl mx-auto mb-12">
+              <span className="text-xs uppercase tracking-widest text-[#D4AF37] font-semibold">Client Love</span>
+              <h2 className="text-3xl sm:text-4xl font-serif font-bold text-white mt-2">Words From Our Couples</h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {testimonials.map((t) => (
+                <div key={t._id} className="p-6 rounded-2xl bg-[#1A1A1A] border border-zinc-800 space-y-4">
+                  <div className="flex gap-1 text-[#D4AF37]">
+                    {Array.from({ length: t.rating }).map((_, idx) => (
+                      <Star key={idx} className="w-4 h-4 fill-current" />
+                    ))}
+                  </div>
+                  <p className="text-sm text-zinc-300 leading-relaxed">&ldquo;{t.quote}&rdquo;</p>
+                  <p className="text-xs font-serif font-bold text-white uppercase tracking-wider">{t.client_name}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <Footer />
     </div>

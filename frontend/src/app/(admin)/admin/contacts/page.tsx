@@ -16,10 +16,12 @@ interface ContactItem {
 export default function AdminContactsPage() {
   const [contacts, setContacts] = useState<ContactItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>(''); // '' | 'true' | 'false'
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams();
       if (filter) params.set('is_read', filter);
@@ -28,6 +30,7 @@ export default function AdminContactsPage() {
       setContacts(res.data?.data || []);
     } catch (err) {
       console.error('Failed to load contacts', err);
+      setError('Failed to load client inquiries.');
     } finally {
       setLoading(false);
     }
@@ -96,6 +99,12 @@ export default function AdminContactsPage() {
       </div>
 
       {/* Inquiries Table */}
+      {error && (
+        <div className="p-4 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono">
+          {error}
+        </div>
+      )}
+
       <div className="bg-neutral-900 border border-neutral-800 rounded-xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm text-neutral-300">

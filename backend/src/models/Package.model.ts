@@ -43,7 +43,25 @@ const PackageSchema = new Schema<IPackage>(
     sort_order: { type: Number, default: 0, index: true }
   },
   {
-    timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
+    timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        if (ret.price != null) ret.price = ret.price.toString();
+        if (ret.original_price != null) ret.original_price = ret.original_price.toString();
+        if (ret.advance_amount != null) ret.advance_amount = ret.advance_amount.toString();
+        if (ret.season_prices && typeof ret.season_prices === 'object') {
+          const formatted: Record<string, string> = {};
+          const entries: Array<[string, unknown]> = ret.season_prices instanceof Map
+            ? Array.from((ret.season_prices as Map<string, unknown>).entries())
+            : Object.entries(ret.season_prices as Record<string, unknown>);
+          for (const [k, v] of entries) {
+            formatted[k] = v != null ? v.toString() : '0';
+          }
+          ret.season_prices = formatted;
+        }
+        return ret;
+      }
+    }
   }
 );
 

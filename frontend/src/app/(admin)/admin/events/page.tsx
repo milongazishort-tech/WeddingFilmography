@@ -2,18 +2,23 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import axios from 'axios';
-import { api } from '@/lib/api';
+import { api, formatDecimalValue } from '@/lib/api';
 
 interface CalendarEvent {
   _id: string;
   booking_id: string;
   order_id?: string;
   client_name?: string;
+  phone?: string;
   event_status: string;
   event_date: string;
-  event_venue: string;
+  event_type?: string;
+  venue?: string;
+  package_name?: string;
+  payment_status?: string;
+  remaining_balance?: string | number | { $numberDecimal: string };
   conflict_acknowledged: boolean;
-  status_history: Array<{ status: string; changed_at: string }>;
+  status_history?: Array<{ status: string; changed_at: string }>;
 }
 
 interface CalendarDateGroup {
@@ -23,24 +28,53 @@ interface CalendarDateGroup {
   events: CalendarEvent[];
 }
 
+function buildDaysFromEvents(events: CalendarEvent[]): CalendarDateGroup[] {
+  const map = new Map<string, CalendarEvent[]>();
+  for (const ev of events) {
+    const key = new Date(ev.event_date).toISOString().slice(0, 10);
+    const list = map.get(key) || [];
+    list.push(ev);
+    map.set(key, list);
+  }
+  return Array.from(map.entries()).map(([date, dayEvents]) => ({
+    date,
+    count: dayEvents.length,
+    has_conflict: dayEvents.length > 1,
+    events: dayEvents
+  }));
+}
+
 export default function AdminEventsPage() {
   const currentDate = new Date();
   const [year, setYear] = useState(currentDate.getFullYear());
   const [month, setMonth] = useState(currentDate.getMonth() + 1);
   const [calendarData, setCalendarData] = useState<{
     days: CalendarDateGroup[];
-    date_conflicts: Array<{ date: string; count: number; events: CalendarEvent[] }>;
+    date_conflicts: Array<{ date: string; count: number; events?: CalendarEvent[] }>;
     total_events: number;
   }>({ days: [], date_conflicts: [], total_events: 0 });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadCalendar = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await api.get(`/admin/events/calendar?year=${year}&month=${month}`);
-      setCalendarData(res.data?.data || { days: [], date_conflicts: [], total_events: 0 });
+      const payload = res.data?.data || {};
+      const eventsList: CalendarEvent[] = Array.isArray(payload.events) ? payload.events : [];
+      const days: CalendarDateGroup[] = Array.isArray(payload.days)
+        ? payload.days
+        : buildDaysFromEvents(eventsList);
+
+      setCalendarData({
+        days,
+        date_conflicts: Array.isArray(payload.date_conflicts) ? payload.date_conflicts : [],
+        total_events: payload.total_events_in_month ?? payload.total_events ?? eventsList.length
+      });
     } catch (err) {
       console.error('Failed to load calendar data', err);
+      setError('Failed to load production calendar.');
     } finally {
       setLoading(false);
     }
@@ -97,7 +131,7 @@ export default function AdminEventsPage() {
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
 
-  const statusOptions = ['Confirmed', 'Shoot Done', 'Editing', 'Delivered'];
+  const statusOptions = ['Pending', 'Confirmed', 'Shoot Done', 'Editing', 'Delivered'];
 
   return (
     <div className="space-y-6">
@@ -128,6 +162,12 @@ export default function AdminEventsPage() {
         </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono">
+          {error}
+        </div>
+      )}
+
       {/* Date Conflicts Alert Banner */}
       {calendarData.date_conflicts && calendarData.date_conflicts.length > 0 && (
         <div className="bg-red-950/60 border border-red-500/50 rounded-xl p-5 text-red-200">
@@ -155,7 +195,7 @@ export default function AdminEventsPage() {
           <div className="text-center py-12 text-neutral-400 text-sm">Loading calendar events...</div>
         ) : calendarData.days.length === 0 ? (
           <div className="text-center py-12 text-neutral-400 text-sm">
-            No events scheduled for {monthNames[month - 1]} {year}.
+            No approved events scheduled for {monthNames[month - 1]} {year}.
           </div>
         ) : (
           <div className="space-y-6">
@@ -171,7 +211,12 @@ export default function AdminEventsPage() {
                 <div className="flex justify-between items-center border-b border-neutral-800/80 pb-3 mb-4">
                   <div className="flex items-center gap-3">
                     <span className="font-serif text-lg text-neutral-100 font-medium">
-                      {new Date(group.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                      {new Date(`${group.date}T00:00:00`).toLocaleDateString(undefined, {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric'
+                      })}
                     </span>
                     {group.has_conflict && (
                       <span className="bg-red-950 text-red-400 border border-red-500/40 text-[10px] font-mono px-2 py-0.5 rounded-full uppercase tracking-wider font-bold">
@@ -194,7 +239,17 @@ export default function AdminEventsPage() {
                             <span className="text-amber-400 font-mono text-xs font-bold block">{ev.order_id}</span>
                           )}
                           <div className="text-neutral-100 font-medium text-sm">{ev.client_name || 'Client Event'}</div>
-                          <div className="text-xs text-neutral-400 mt-0.5">{ev.event_venue}</div>
+                          <div className="text-xs text-neutral-400 mt-0.5">
+                            {ev.event_type ? `${ev.event_type} · ` : ''}{ev.venue || 'Venue TBD'}
+                          </div>
+                          {ev.package_name && (
+                            <div className="text-[11px] text-amber-400/80 mt-0.5">{ev.package_name}</div>
+                          )}
+                          {ev.remaining_balance !== undefined && (
+                            <div className="text-[11px] text-neutral-400 font-mono mt-0.5">
+                              {ev.payment_status} · Balance ৳{Number(formatDecimalValue(ev.remaining_balance)).toLocaleString()}
+                            </div>
+                          )}
                         </div>
 
                         {/* Status badge */}
@@ -225,14 +280,18 @@ export default function AdminEventsPage() {
                         </select>
                       </div>
 
-                      {group.has_conflict && !ev.conflict_acknowledged && (
+                      {group.has_conflict && (
                         <div className="pt-2 flex justify-end">
-                          <button
-                            onClick={() => handleAcknowledgeConflict(ev._id)}
-                            className="text-[11px] bg-red-950/80 hover:bg-red-900 text-red-200 border border-red-500/30 px-2.5 py-1 rounded transition"
-                          >
-                            Acknowledge Conflict
-                          </button>
+                          {ev.conflict_acknowledged ? (
+                            <span className="text-[11px] text-emerald-400 font-mono">✓ Conflict Acknowledged</span>
+                          ) : (
+                            <button
+                              onClick={() => handleAcknowledgeConflict(ev._id)}
+                              className="text-[11px] bg-red-950/80 hover:bg-red-900 text-red-200 border border-red-500/30 px-2.5 py-1 rounded transition"
+                            >
+                              Acknowledge Conflict
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

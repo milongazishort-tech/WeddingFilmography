@@ -24,6 +24,8 @@ interface PhotoRoomItem {
 export default function AdminRoomsPage() {
   const [rooms, setRooms] = useState<PhotoRoomItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Create Room Modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -46,21 +48,43 @@ export default function AdminRoomsPage() {
     statusText: ''
   });
 
-  const loadRooms = useCallback(async () => {
-    setLoading(true);
+  const loadRooms = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
     try {
       const res = await api.get('/admin/rooms');
       setRooms(res.data?.data || []);
     } catch (err) {
       console.error('Failed to load photo rooms', err);
+      if (!silent) setError('Failed to load photo selection rooms.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     loadRooms();
   }, [loadRooms]);
+
+  // Poll watermark progress when any room still has pending photos
+  useEffect(() => {
+    const hasPending = rooms.some((r) => r.total_photos > 0 && r.ready_photos < r.total_photos);
+    if (!hasPending) return;
+
+    const timer = setInterval(() => {
+      loadRooms(true);
+    }, 4000);
+
+    return () => clearInterval(timer);
+  }, [rooms, loadRooms]);
+
+  const handleCopyLink = (room: PhotoRoomItem) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const link = `${origin}/gallery/${room.private_link_token}`;
+    navigator.clipboard.writeText(link);
+    setCopiedId(room._id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +95,6 @@ export default function AdminRoomsPage() {
         expiry_date: createForm.expiry_date || undefined,
         password: createForm.password || undefined
       });
-      alert('Photo room created successfully.');
       setCreateModalOpen(false);
       setCreateForm({
         room_name: '',
@@ -102,6 +125,19 @@ export default function AdminRoomsPage() {
     }
   };
 
+  const handleDeleteRoom = async (room: PhotoRoomItem) => {
+    if (!confirm(`Delete "${room.room_name}" and all its photos permanently?`)) return;
+    try {
+      await api.delete(`/admin/rooms/${room._id}`);
+      await loadRooms();
+    } catch (err: unknown) {
+      const msg = axios.isAxiosError(err) && err.response?.data?.error?.message
+        ? err.response.data.error.message
+        : 'Failed to delete room.';
+      alert(msg);
+    }
+  };
+
   const handleExportSelections = async (roomId: string, roomName: string, format: 'csv' | 'txt') => {
     try {
       const res = await api.get(`/admin/rooms/${roomId}/export-selections?format=${format}`, {
@@ -114,6 +150,7 @@ export default function AdminRoomsPage() {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     } catch {
       alert('Failed to export selections.');
     }
@@ -128,21 +165,18 @@ export default function AdminRoomsPage() {
     setUploadProgress({ current: 0, total: selectedFiles.length, statusText: 'Requesting R2 presigned URLs...' });
 
     try {
-      // 1. Prepare files metadata
       const fileList = Array.from(selectedFiles);
       const fileMetadata = fileList.map((f) => ({
         filename: f.name,
         contentType: f.type || 'image/jpeg'
       }));
 
-      // 2. Request Presigned PUT URLs from backend
       const presignRes = await api.post(`/admin/rooms/${uploadRoom._id}/photos/presign`, {
         files: fileMetadata
       });
       const presignedData: Array<{ filename: string; original_key: string; upload_url: string }> =
         presignRes.data?.data || [];
 
-      // 3. Direct PUT upload each file to Cloudflare R2
       const uploadedPhotos: Array<{ original_key: string }> = [];
 
       for (let i = 0; i < presignedData.length; i++) {
@@ -164,13 +198,12 @@ export default function AdminRoomsPage() {
         });
 
         if (!uploadResponse.ok) {
-          throw new Error(`Failed to upload ${file.name} to R2 storage.`);
+          throw new Error(`Failed to upload ${file.name} to R2 storage (HTTP ${uploadResponse.status}).`);
         }
 
         uploadedPhotos.push({ original_key: item.original_key });
       }
 
-      // 4. Confirm uploaded photos with backend to enqueue BullMQ watermarking jobs
       setUploadProgress({
         current: fileList.length,
         total: fileList.length,
@@ -186,7 +219,11 @@ export default function AdminRoomsPage() {
       setSelectedFiles(null);
       await loadRooms();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      const msg = axios.isAxiosError(err) && err.response?.data?.error?.message
+        ? err.response.data.error.message
+        : err instanceof Error
+        ? err.message
+        : 'Upload failed.';
       alert(`Upload error: ${msg}`);
     } finally {
       setUploading(false);
@@ -211,6 +248,12 @@ export default function AdminRoomsPage() {
           + Create Selection Room
         </button>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono">
+          {error}
+        </div>
+      )}
 
       {/* Rooms Table */}
       <div className="bg-neutral-900 border border-neutral-800 rounded-xl overflow-hidden shadow-xl">
@@ -242,14 +285,23 @@ export default function AdminRoomsPage() {
                   <tr key={room._id} className="hover:bg-neutral-800/40 transition">
                     <td className="px-6 py-4">
                       <div className="text-neutral-100 font-medium">{room.room_name}</div>
-                      <a
-                        href={`/gallery/${room.private_link_token}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs text-amber-400/80 hover:text-amber-300 font-mono underline block mt-0.5"
-                      >
-                        /gallery/{room.private_link_token.slice(0, 10)}... &rarr;
-                      </a>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <a
+                          href={`/gallery/${room.private_link_token}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-amber-400/80 hover:text-amber-300 font-mono underline"
+                        >
+                          /gallery/{room.private_link_token.slice(0, 10)}... &rarr;
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyLink(room)}
+                          className="text-[10px] bg-neutral-800 hover:bg-neutral-700 text-neutral-300 px-1.5 py-0.5 rounded font-mono"
+                        >
+                          {copiedId === room._id ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-mono text-xs text-neutral-200">
@@ -289,7 +341,7 @@ export default function AdminRoomsPage() {
                         onClick={() => setUploadRoom(room)}
                         className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-2.5 py-1 rounded text-xs transition"
                       >
-                        + Upload Photos
+                        + Upload
                       </button>
 
                       <button
@@ -304,7 +356,7 @@ export default function AdminRoomsPage() {
                         disabled={room.selected_photos === 0}
                         className="bg-amber-400/10 hover:bg-amber-400/20 text-amber-400 border border-amber-400/30 px-2.5 py-1 rounded text-xs transition disabled:opacity-40"
                       >
-                        Export CSV
+                        CSV
                       </button>
 
                       <button
@@ -312,7 +364,14 @@ export default function AdminRoomsPage() {
                         disabled={room.selected_photos === 0}
                         className="bg-amber-400/10 hover:bg-amber-400/20 text-amber-400 border border-amber-400/30 px-2.5 py-1 rounded text-xs transition disabled:opacity-40"
                       >
-                        TXT Keys
+                        TXT
+                      </button>
+
+                      <button
+                        onClick={() => handleDeleteRoom(room)}
+                        className="text-xs text-red-400 hover:text-red-300 px-2 py-1 transition"
+                      >
+                        Delete
                       </button>
                     </td>
                   </tr>

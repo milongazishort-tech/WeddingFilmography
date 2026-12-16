@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
 import { api } from '@/lib/api';
 
-export default function AdminLoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectParam = searchParams.get('redirect');
+  const safeRedirect = redirectParam && redirectParam.startsWith('/admin') ? redirectParam : '/admin/dashboard';
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,7 +24,8 @@ export default function AdminLoginPage() {
 
     try {
       await api.post('/admin/auth/login', { email, password });
-      router.push('/admin/dashboard');
+      router.push(safeRedirect);
+      router.refresh();
     } catch (err: unknown) {
       if (axios.isAxiosError(err) && err.response?.data?.error?.message) {
         setError(err.response.data.error.message);
@@ -60,7 +66,12 @@ export default function AdminLoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs uppercase tracking-wider text-neutral-400 mb-2 font-medium">Password</label>
+            <div className="flex justify-between items-center mb-2">
+              <label className="block text-xs uppercase tracking-wider text-neutral-400 font-medium">Password</label>
+              <Link href="/admin/forgot-password" className="text-xs text-amber-400 hover:text-amber-300 transition">
+                Forgot password?
+              </Link>
+            </div>
             <input
               type="password"
               value={password}
@@ -81,5 +92,13 @@ export default function AdminLoginPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+export default function AdminLoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-neutral-950 flex items-center justify-center text-neutral-400 text-sm">Loading...</div>}>
+      <LoginForm />
+    </Suspense>
   );
 }

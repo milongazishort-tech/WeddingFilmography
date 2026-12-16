@@ -1,7 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { format } from 'date-fns';
 import { Booking, IBooking, Counter, Event, IPayment } from '../models/index.js';
-import { NotFoundError, AppError } from '../utils/AppError.js';
+import { NotFoundError, BadRequestError } from '../utils/AppError.js';
 import { PdfService } from './pdf.service.js';
 import { EmailService } from './email.service.js';
 import { logger } from '../utils/logger.js';
@@ -12,6 +12,7 @@ export class BookingService {
    */
   public static async getBookings(query: {
     status?: string;
+    booking_status?: string;
     payment_status?: string;
     search?: string;
     start_date?: string;
@@ -25,8 +26,9 @@ export class BookingService {
 
     const filter: any = {};
 
-    if (query.status) {
-      filter.booking_status = query.status;
+    const effectiveStatus = query.status || query.booking_status;
+    if (effectiveStatus) {
+      filter.booking_status = effectiveStatus;
     }
     if (query.payment_status) {
       filter.payment_status = query.payment_status;
@@ -81,12 +83,19 @@ export class BookingService {
     status: 'Approved' | 'Rejected',
     reason?: string
   ): Promise<{ booking: IBooking; eventId?: string }> {
+    if (status !== 'Approved' && status !== 'Rejected') {
+      throw new BadRequestError('Status must be either Approved or Rejected.');
+    }
+
     const booking = await Booking.findById(id);
     if (!booking) {
       throw new NotFoundError('Booking');
     }
 
     if (status === 'Approved') {
+      if (booking.booking_status === 'Approved') {
+        throw new BadRequestError('Booking is already approved.');
+      }
       const session = await mongoose.startSession();
       session.startTransaction();
 
@@ -187,7 +196,9 @@ export class BookingService {
     booking.remaining_balance = Types.Decimal128.fromString(remaining.toFixed(2));
 
     if (verifiedTotal === 0) {
-      booking.payment_status = 'Unpaid';
+      const hasRejected = booking.payments.some((p) => p.status === 'Rejected');
+      const hasPending = booking.payments.some((p) => p.status === 'Pending');
+      booking.payment_status = hasRejected && !hasPending ? 'Payment Rejected' : 'Unpaid';
     } else if (remaining === 0) {
       booking.payment_status = 'Fully Paid';
     } else {
@@ -203,8 +214,8 @@ export class BookingService {
     paymentData: {
       method: string;
       transaction_id: string;
-      sender_number: string;
-      amount: string;
+      sender_number?: string;
+      amount: string | number;
       notes?: string;
       status?: 'Pending' | 'Verified' | 'Rejected';
     }
@@ -214,15 +225,26 @@ export class BookingService {
       throw new NotFoundError('Booking');
     }
 
+    const numericAmount = Number(paymentData.amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      throw new BadRequestError('Payment amount must be a positive number.');
+    }
+    if (!paymentData.method?.trim()) {
+      throw new BadRequestError('Payment method is required.');
+    }
+    if (!paymentData.transaction_id?.trim()) {
+      throw new BadRequestError('Transaction ID is required.');
+    }
+
     const newPayment: IPayment = {
       _id: new Types.ObjectId(),
-      method: paymentData.method,
-      transaction_id: paymentData.transaction_id,
-      sender_number: paymentData.sender_number,
-      amount: Types.Decimal128.fromString(paymentData.amount),
+      method: paymentData.method.trim(),
+      transaction_id: paymentData.transaction_id.trim(),
+      sender_number: paymentData.sender_number?.trim() || 'N/A',
+      amount: Types.Decimal128.fromString(numericAmount.toFixed(2)),
       status: paymentData.status || 'Pending',
       verified_at: paymentData.status === 'Verified' ? new Date() : undefined,
-      notes: paymentData.notes,
+      notes: paymentData.notes?.trim() || undefined,
       created_at: new Date()
     };
 
@@ -230,7 +252,7 @@ export class BookingService {
     this.recalculatePaymentStatus(booking);
     await booking.save();
 
-    logger.info(`[BookingService] Installment recorded for Booking ${bookingId}: ${paymentData.amount} BDT`);
+    logger.info(`[BookingService] Installment recorded for Booking ${bookingId}: ${numericAmount.toFixed(2)} BDT`);
     return booking;
   }
 
@@ -243,6 +265,10 @@ export class BookingService {
     status: 'Verified' | 'Rejected',
     notes?: string
   ): Promise<IBooking> {
+    if (status !== 'Verified' && status !== 'Rejected') {
+      throw new BadRequestError('Payment status must be either Verified or Rejected.');
+    }
+
     const booking = await Booking.findById(bookingId);
     if (!booking) {
       throw new NotFoundError('Booking');

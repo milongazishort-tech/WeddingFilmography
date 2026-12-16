@@ -34,8 +34,16 @@ export class EmailService {
       const from = `${fromName} <${fromEmail}>`;
 
       // 1. Try Resend if configured
-      if (smtpConfig?.provider === 'resend' && smtpConfig?.api_key && !smtpConfig.api_key.includes('placeholder')) {
-        const resend = new Resend(smtpConfig.api_key);
+      const resendApiKey =
+        (smtpConfig?.api_key && !smtpConfig.api_key.includes('placeholder') && !smtpConfig.api_key.includes('xxxx')
+          ? smtpConfig.api_key
+          : undefined) ||
+        (process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.includes('xxxx')
+          ? process.env.RESEND_API_KEY
+          : undefined);
+
+      if (smtpConfig?.provider === 'resend' && resendApiKey) {
+        const resend = new Resend(resendApiKey);
         await resend.emails.send({
           from,
           to: recipient,
@@ -51,14 +59,21 @@ export class EmailService {
             : undefined
         });
       } else {
-        // 2. Nodemailer SMTP Fallback / Dev test account
+        // 2. Nodemailer SMTP Fallback / Custom SMTP
+        const smtpPass =
+          (smtpConfig?.provider === 'smtp' && smtpConfig?.api_key && !smtpConfig.api_key.includes('placeholder')
+            ? smtpConfig.api_key
+            : undefined) ||
+          process.env.SMTP_PASS ||
+          'secret';
+
         const transporter = nodemailer.createTransport({
           host: process.env.SMTP_HOST || 'smtp.ethereal.email',
           port: parseInt(process.env.SMTP_PORT || '587', 10),
           secure: false,
           auth: {
             user: process.env.SMTP_USER || 'dev@weddingfilmography.com',
-            pass: process.env.SMTP_PASS || 'secret'
+            pass: smtpPass
           }
         });
 

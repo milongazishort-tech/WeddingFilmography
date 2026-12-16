@@ -45,7 +45,7 @@ export interface IBooking extends Document {
 const PaymentSubSchema = new Schema<IPayment>({
   method: { type: String, required: true, trim: true },
   transaction_id: { type: String, required: true, trim: true },
-  sender_number: { type: String, required: true, trim: true },
+  sender_number: { type: String, default: 'N/A', trim: true },
   amount: { type: Schema.Types.Decimal128, required: true },
   screenshot_key: { type: String, trim: true },
   status: { type: String, enum: ['Pending', 'Verified', 'Rejected'], default: 'Pending' },
@@ -96,7 +96,29 @@ const BookingSchema = new Schema<IBooking>(
     payments: [PaymentSubSchema]
   },
   {
-    timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
+    timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        if (ret.remaining_balance != null) {
+          ret.remaining_balance = ret.remaining_balance.toString();
+        }
+        if (ret.package_snapshot) {
+          if (ret.package_snapshot.applied_price != null) {
+            ret.package_snapshot.applied_price = ret.package_snapshot.applied_price.toString();
+          }
+          if (ret.package_snapshot.advance_amount != null) {
+            ret.package_snapshot.advance_amount = ret.package_snapshot.advance_amount.toString();
+          }
+        }
+        if (Array.isArray(ret.payments)) {
+          ret.payments = ret.payments.map((p: any) => ({
+            ...p,
+            amount: p.amount != null ? p.amount.toString() : '0'
+          }));
+        }
+        return ret;
+      }
+    }
   }
 );
 

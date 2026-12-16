@@ -45,14 +45,14 @@ const SiteSettingsSchema = new Schema<ISiteSettings>(
       youtube: { type: String, default: '' },
       tiktok: { type: String, default: '' }
     },
-    logo_key: { type: String, required: true },
+    logo_key: { type: String, default: 'branding/logo.png' },
     brand_colours: {
       primary: { type: String, default: '#000000' },
       secondary: { type: String, default: '#D4AF37' }
     },
     smtp_config: {
       provider: { type: String, default: 'resend' },
-      api_key: { type: String, required: true },
+      api_key: { type: String, default: '' },
       from_name: { type: String, default: 'Wedding Filmography' },
       from_email: { type: String, default: 'bookings@weddingfilmography.com' }
     },

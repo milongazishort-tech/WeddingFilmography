@@ -17,7 +17,7 @@ export const s3Client = new S3Client({
 });
 
 export const R2_CONFIG = {
-  privateBucket: process.env.R2_PRIVATE_BUCKET || 'wfg-private',
-  publicBucket: process.env.R2_PUBLIC_BUCKET || 'wfg-public',
+  privateBucket: process.env.R2_PRIVATE_BUCKET || process.env.R2_BUCKET_PRIVATE || 'wfg-private',
+  publicBucket: process.env.R2_PUBLIC_BUCKET || process.env.R2_BUCKET_PUBLIC || 'wfg-public',
   publicDomain: process.env.R2_PUBLIC_DOMAIN || 'https://pub-r2.weddingfilmography.com'
 };

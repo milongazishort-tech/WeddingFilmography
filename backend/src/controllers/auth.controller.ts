@@ -3,12 +3,17 @@ import { AuthService } from '../services/auth.service.js';
 import { AdminUser } from '../models/AdminUser.model.js';
 import { UnauthorizedError } from '../utils/AppError.js';
 
-const isProduction = process.env.NODE_ENV === 'production';
+const getCookieOptions = (req: Request) => {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    (process.env.FRONTEND_URL?.startsWith('https://') ?? false);
 
-const COOKIE_OPTIONS = {
-  httpOnly: true,
-  secure: isProduction,
-  sameSite: 'lax' as const
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production' && isHttps,
+    sameSite: 'lax' as const
+  };
 };
 
 export class AuthController {
@@ -19,14 +24,15 @@ export class AuthController {
     try {
       const { email, password } = req.body;
       const result = await AuthService.login(email, password);
+      const cookieOptions = getCookieOptions(req);
 
       res.cookie('access_token', result.accessToken, {
-        ...COOKIE_OPTIONS,
+        ...cookieOptions,
         maxAge: 15 * 60 * 1000 // 15 mins
       });
 
       res.cookie('refresh_token', result.refreshToken, {
-        ...COOKIE_OPTIONS,
+        ...cookieOptions,
         path: '/api/v1/admin/auth/refresh',
         maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
       });
@@ -54,9 +60,10 @@ export class AuthController {
       }
 
       const { accessToken } = await AuthService.refreshAccessToken(refreshToken);
+      const cookieOptions = getCookieOptions(req);
 
       res.cookie('access_token', accessToken, {
-        ...COOKIE_OPTIONS,
+        ...cookieOptions,
         maxAge: 15 * 60 * 1000
       });
 
@@ -74,14 +81,15 @@ export class AuthController {
    */
   public static async logout(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const cookieOptions = getCookieOptions(req);
       const userId = (req as any).user?.sub;
       if (userId) {
         await AuthService.logout(userId);
       }
 
-      res.clearCookie('access_token', COOKIE_OPTIONS);
+      res.clearCookie('access_token', cookieOptions);
       res.clearCookie('refresh_token', {
-        ...COOKIE_OPTIONS,
+        ...cookieOptions,
         path: '/api/v1/admin/auth/refresh'
       });
 

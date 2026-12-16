@@ -25,7 +25,18 @@ export const errorHandler = (
     }));
   }
 
-  // 2. Mongoose Duplicate Key Error (E11000)
+  // 2. Mongoose Validation Error
+  if (err.name === 'ValidationError' && err.errors) {
+    statusCode = 422;
+    code = 'VALIDATION_ERROR';
+    message = 'The submitted payload contains validation errors.';
+    details = Object.values(err.errors).map((e: any) => ({
+      field: e.path,
+      message: e.message
+    }));
+  }
+
+  // 3. Mongoose Duplicate Key Error (E11000)
   if (err.name === 'MongoServerError' && err.code === 11000) {
     statusCode = 409;
     code = 'CONFLICT';

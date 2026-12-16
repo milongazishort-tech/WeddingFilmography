@@ -1,17 +1,18 @@
-import { Event, Booking } from '../models/index.js';
-import { NotFoundError } from '../utils/AppError.js';
-import { format, startOfMonth, endOfMonth } from 'date-fns';
+import { Event } from '../models/index.js';
+import { NotFoundError, BadRequestError } from '../utils/AppError.js';
+
+const VALID_EVENT_STATUSES = ['Pending', 'Confirmed', 'Shoot Done', 'Editing', 'Delivered'] as const;
 
 export class EventService {
   /**
    * Get Monthly Calendar View with Event Count & Date Conflict Detection
    */
   public static async getMonthlyCalendar(year: number, month: number) {
-    const startDate = startOfMonth(new Date(year, month - 1));
-    const endDate = endOfMonth(new Date(year, month - 1));
+    const startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
+    const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
     // Aggregate events with populated booking data within the target month
-    const events = await Event.aggregate([
+    const rawEvents = await Event.aggregate([
       {
         $lookup: {
           from: 'bookings',
@@ -39,6 +40,7 @@ export class EventService {
           venue: '$booking.venue',
           package_name: '$booking.package_snapshot.name',
           event_status: 1,
+          status_history: 1,
           payment_status: '$booking.payment_status',
           remaining_balance: '$booking.remaining_balance',
           conflict_acknowledged: 1
@@ -47,31 +49,43 @@ export class EventService {
       { $sort: { event_date: 1 } }
     ]);
 
-    // Detect multiple events on the same date (Date Conflicts)
-    const dateMap = new Map<string, string[]>();
+    const events = rawEvents.map((ev: any) => ({
+      ...ev,
+      remaining_balance: ev.remaining_balance != null ? ev.remaining_balance.toString() : '0'
+    }));
+
+    // Group events by YYYY-MM-DD (UTC date key) and detect date conflicts
+    const dateEventsMap = new Map<string, any[]>();
     for (const ev of events) {
-      const dateKey = format(new Date(ev.event_date), 'yyyy-MM-dd');
-      const existing = dateMap.get(dateKey) || [];
-      existing.push(ev.booking_id.toString());
-      dateMap.set(dateKey, existing);
+      const dateKey = new Date(ev.event_date).toISOString().slice(0, 10);
+      const list = dateEventsMap.get(dateKey) || [];
+      list.push(ev);
+      dateEventsMap.set(dateKey, list);
     }
 
-    const dateConflicts = [];
-    for (const [date, ids] of dateMap.entries()) {
-      if (ids.length > 1) {
-        dateConflicts.push({
-          date,
-          count: ids.length,
-          booking_ids: ids
-        });
-      }
-    }
+    const days = Array.from(dateEventsMap.entries()).map(([date, dayEvents]) => ({
+      date,
+      count: dayEvents.length,
+      has_conflict: dayEvents.length > 1,
+      events: dayEvents
+    }));
+
+    const dateConflicts = days
+      .filter((d) => d.has_conflict)
+      .map((d) => ({
+        date: d.date,
+        count: d.count,
+        booking_ids: d.events.map((e: any) => e.booking_id.toString()),
+        events: d.events
+      }));
 
     return {
       year,
       month,
+      total_events: events.length,
       total_events_in_month: events.length,
       events,
+      days,
       date_conflicts: dateConflicts
     };
   }
@@ -84,6 +98,10 @@ export class EventService {
     status: 'Pending' | 'Confirmed' | 'Shoot Done' | 'Editing' | 'Delivered',
     adminName = 'admin'
   ) {
+    if (!VALID_EVENT_STATUSES.includes(status)) {
+      throw new BadRequestError(`Invalid event status. Expected one of: ${VALID_EVENT_STATUSES.join(', ')}`);
+    }
+
     const event = await Event.findById(id);
     if (!event) {
       throw new NotFoundError('Event');

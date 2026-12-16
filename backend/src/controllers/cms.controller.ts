@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { Types } from 'mongoose';
 import {
   Package,
   PortfolioItem,
@@ -8,7 +9,74 @@ import {
   HomePageContent
 } from '../models/index.js';
 import { RevalidationService } from '../services/revalidation.service.js';
-import { NotFoundError } from '../utils/AppError.js';
+import { StorageService } from '../services/storage.service.js';
+import { BadRequestError, NotFoundError } from '../utils/AppError.js';
+
+function extractYoutubeId(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.includes('youtu.be')) {
+      return parsed.pathname.slice(1).split('/')[0] || null;
+    }
+    if (parsed.hostname.includes('youtube.com')) {
+      const v = parsed.searchParams.get('v');
+      if (v) return v;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'embed' || parts[0] === 'shorts') {
+        return parts[1] || null;
+      }
+    }
+  } catch {
+    // Fallback regex for raw or partial strings
+  }
+  const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{6,})/);
+  return match ? match[1] : null;
+}
+
+function normalizePackagePayload(body: any) {
+  const payload: any = { ...body };
+
+  if (payload.price !== undefined && payload.price !== null && payload.price !== '') {
+    payload.price = Types.Decimal128.fromString(String(payload.price));
+  }
+  if (payload.advance_amount !== undefined && payload.advance_amount !== null && payload.advance_amount !== '') {
+    payload.advance_amount = Types.Decimal128.fromString(String(payload.advance_amount));
+  }
+  if (payload.original_price !== undefined) {
+    payload.original_price =
+      payload.original_price !== null && payload.original_price !== ''
+        ? Types.Decimal128.fromString(String(payload.original_price))
+        : null;
+  }
+  if (Array.isArray(payload.inclusions)) {
+    payload.inclusions = payload.inclusions.join('\n');
+  }
+  if (payload.season_prices && typeof payload.season_prices === 'object') {
+    const converted: Record<string, Types.Decimal128> = {};
+    for (const [k, v] of Object.entries(payload.season_prices)) {
+      if (v !== null && v !== undefined && v !== '') {
+        converted[k] = Types.Decimal128.fromString(String(v));
+      }
+    }
+    payload.season_prices = converted;
+  }
+  return payload;
+}
+
+function normalizePortfolioPayload(body: any) {
+  const payload: any = { ...body };
+  if (payload.media_type) {
+    payload.media_type = String(payload.media_type).toLowerCase();
+  }
+  if (payload.media_type === 'video' && payload.youtube_url) {
+    const extracted = extractYoutubeId(payload.youtube_url);
+    if (!extracted) {
+      throw new BadRequestError('Invalid YouTube URL. Could not extract video ID.');
+    }
+    payload.youtube_id = extracted;
+  }
+  return payload;
+}
 
 export class CmsController {
   // Packages CRUD
@@ -23,8 +91,9 @@ export class CmsController {
 
   public static async createPackage(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const pkg = await Package.create(req.body);
-      await RevalidationService.triggerNextRevalidation(['/packages', '/book']);
+      const payload = normalizePackagePayload(req.body);
+      const pkg = await Package.create(payload);
+      await RevalidationService.triggerNextRevalidation(['/packages', '/book', '/']);
       res.status(201).json({ success: true, data: pkg });
     } catch (err) {
       next(err);
@@ -33,9 +102,26 @@ export class CmsController {
 
   public static async updatePackage(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const pkg = await Package.findByIdAndUpdate(req.params.id as string, req.body, { new: true });
+      const payload = normalizePackagePayload(req.body);
+      const pkg = await Package.findByIdAndUpdate(req.params.id as string, payload, {
+        new: true,
+        runValidators: true
+      });
       if (!pkg) throw new NotFoundError('Package');
-      await RevalidationService.triggerNextRevalidation(['/packages', '/book']);
+      await RevalidationService.triggerNextRevalidation(['/packages', '/book', '/']);
+      res.json({ success: true, data: pkg });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async togglePackageVisibility(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const pkg = await Package.findById(req.params.id as string);
+      if (!pkg) throw new NotFoundError('Package');
+      pkg.is_visible = req.body.is_visible !== undefined ? Boolean(req.body.is_visible) : !pkg.is_visible;
+      await pkg.save();
+      await RevalidationService.triggerNextRevalidation(['/packages', '/book', '/']);
       res.json({ success: true, data: pkg });
     } catch (err) {
       next(err);
@@ -44,8 +130,9 @@ export class CmsController {
 
   public static async deletePackage(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      await Package.findByIdAndDelete(req.params.id as string);
-      await RevalidationService.triggerNextRevalidation(['/packages', '/book']);
+      const pkg = await Package.findByIdAndDelete(req.params.id as string);
+      if (!pkg) throw new NotFoundError('Package');
+      await RevalidationService.triggerNextRevalidation(['/packages', '/book', '/']);
       res.json({ success: true, message: 'Package deleted successfully.' });
     } catch (err) {
       next(err);
@@ -56,7 +143,21 @@ export class CmsController {
   public static async getPortfolio(_req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const items = await PortfolioItem.find().sort({ sort_order: 1 });
-      res.json({ success: true, data: items });
+      const mapped = items.map((item) => ({
+        _id: item._id,
+        media_type: item.media_type,
+        category: item.category,
+        image_key: item.image_key,
+        image_url: item.image_key ? StorageService.getPublicUrl(item.image_key) : null,
+        youtube_url: item.youtube_url,
+        youtube_id: item.youtube_id,
+        package_tier: item.package_tier,
+        is_featured: item.is_featured,
+        sort_order: item.sort_order,
+        created_at: item.created_at,
+        updated_at: item.updated_at
+      }));
+      res.json({ success: true, data: mapped });
     } catch (err) {
       next(err);
     }
@@ -64,7 +165,8 @@ export class CmsController {
 
   public static async createPortfolioItem(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const item = await PortfolioItem.create(req.body);
+      const payload = normalizePortfolioPayload(req.body);
+      const item = await PortfolioItem.create(payload);
       await RevalidationService.triggerNextRevalidation(['/portfolio', '/']);
       res.status(201).json({ success: true, data: item });
     } catch (err) {
@@ -72,9 +174,25 @@ export class CmsController {
     }
   }
 
+  public static async updatePortfolioItem(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const payload = normalizePortfolioPayload(req.body);
+      const item = await PortfolioItem.findByIdAndUpdate(req.params.id as string, payload, {
+        new: true,
+        runValidators: true
+      });
+      if (!item) throw new NotFoundError('Portfolio item');
+      await RevalidationService.triggerNextRevalidation(['/portfolio', '/']);
+      res.json({ success: true, data: item });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   public static async deletePortfolioItem(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      await PortfolioItem.findByIdAndDelete(req.params.id as string);
+      const item = await PortfolioItem.findByIdAndDelete(req.params.id as string);
+      if (!item) throw new NotFoundError('Portfolio item');
       await RevalidationService.triggerNextRevalidation(['/portfolio', '/']);
       res.json({ success: true, message: 'Portfolio item deleted.' });
     } catch (err) {
@@ -83,11 +201,179 @@ export class CmsController {
   }
 
   // Home Page CMS
+  public static async getHomeCms(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const home = await HomePageContent.findOne();
+      res.json({ success: true, data: home });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   public static async updateHomeCms(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const home = await HomePageContent.findOneAndUpdate({}, req.body, { upsert: true, new: true });
+      const {
+        slider_videos,
+        intro_heading,
+        intro_text,
+        featured_items,
+        cta_book_label,
+        cta_packages_label,
+        cta_book_visible,
+        cta_packages_visible
+      } = req.body;
+
+      const normalizedVideos = Array.isArray(slider_videos)
+        ? slider_videos
+            .filter((v: any) => v?.youtube_url && String(v.youtube_url).trim().length > 0)
+            .map((v: any, idx: number) => {
+              const urlStr = String(v.youtube_url).trim();
+              const extractedId = extractYoutubeId(urlStr);
+              if (!extractedId) {
+                throw new BadRequestError(`Invalid YouTube URL at position ${idx + 1}: ${urlStr}`);
+              }
+              return {
+                youtube_url: urlStr,
+                youtube_id: extractedId,
+                sort_order: v.sort_order ?? idx + 1
+              };
+            })
+        : undefined;
+
+      const updatePayload: any = {};
+      if (normalizedVideos !== undefined) updatePayload.slider_videos = normalizedVideos;
+      if (intro_heading !== undefined) updatePayload.intro_heading = intro_heading;
+      if (intro_text !== undefined) updatePayload.intro_text = intro_text;
+      if (featured_items !== undefined) updatePayload.featured_items = featured_items;
+      if (cta_book_label !== undefined) updatePayload.cta_book_label = cta_book_label;
+      if (cta_packages_label !== undefined) updatePayload.cta_packages_label = cta_packages_label;
+      if (cta_book_visible !== undefined) updatePayload.cta_book_visible = cta_book_visible;
+      if (cta_packages_visible !== undefined) updatePayload.cta_packages_visible = cta_packages_visible;
+
+      const home = await HomePageContent.findOneAndUpdate({}, updatePayload, {
+        upsert: true,
+        new: true,
+        runValidators: true,
+        setDefaultsOnInsert: true
+      });
       await RevalidationService.triggerNextRevalidation(['/']);
       res.json({ success: true, data: home, message: 'Homepage CMS updated and cache purged.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Testimonials CRUD
+  public static async getTestimonials(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const items = await Testimonial.find().sort({ sort_order: 1 });
+      res.json({ success: true, data: items });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async createTestimonial(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const item = await Testimonial.create(req.body);
+      await RevalidationService.triggerNextRevalidation(['/']);
+      res.status(201).json({ success: true, data: item });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async updateTestimonial(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const item = await Testimonial.findByIdAndUpdate(req.params.id as string, req.body, {
+        new: true,
+        runValidators: true
+      });
+      if (!item) throw new NotFoundError('Testimonial');
+      await RevalidationService.triggerNextRevalidation(['/']);
+      res.json({ success: true, data: item });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async deleteTestimonial(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const item = await Testimonial.findByIdAndDelete(req.params.id as string);
+      if (!item) throw new NotFoundError('Testimonial');
+      await RevalidationService.triggerNextRevalidation(['/']);
+      res.json({ success: true, message: 'Testimonial deleted.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // About Page & Team CRUD
+  public static async getAboutCms(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const [about, team] = await Promise.all([
+        AboutContent.findOne(),
+        TeamMember.find().sort({ sort_order: 1 })
+      ]);
+      res.json({
+        success: true,
+        data: {
+          story_text: about?.story_text || '',
+          why_choose_us: about?.why_choose_us || '',
+          achievements: about?.achievements || [],
+          team_members: team
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async updateAboutCms(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { story_text, why_choose_us, achievements } = req.body;
+      const about = await AboutContent.findOneAndUpdate(
+        {},
+        { story_text, why_choose_us, achievements },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      );
+      await RevalidationService.triggerNextRevalidation(['/about']);
+      res.json({ success: true, data: about, message: 'About page updated.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async createTeamMember(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const member = await TeamMember.create(req.body);
+      await RevalidationService.triggerNextRevalidation(['/about']);
+      res.status(201).json({ success: true, data: member });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async updateTeamMember(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const member = await TeamMember.findByIdAndUpdate(req.params.id as string, req.body, {
+        new: true,
+        runValidators: true
+      });
+      if (!member) throw new NotFoundError('Team member');
+      await RevalidationService.triggerNextRevalidation(['/about']);
+      res.json({ success: true, data: member });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async deleteTeamMember(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const member = await TeamMember.findByIdAndDelete(req.params.id as string);
+      if (!member) throw new NotFoundError('Team member');
+      await RevalidationService.triggerNextRevalidation(['/about']);
+      res.json({ success: true, message: 'Team member removed.' });
     } catch (err) {
       next(err);
     }

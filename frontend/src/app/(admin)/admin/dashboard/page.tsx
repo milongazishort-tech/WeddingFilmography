@@ -15,16 +15,21 @@ export default function AdminDashboardPage() {
     approvedBookings: 0,
     totalBookings: 0,
     upcomingEvents: 0,
-    activeConflicts: 0
+    activeConflicts: 0,
+    unreadContacts: 0
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadStats() {
+      setError(null);
       try {
-        const [bookingsRes, calendarRes] = await Promise.all([
+        const now = new Date();
+        const [bookingsRes, calendarRes, contactsRes] = await Promise.all([
           api.get('/admin/bookings?limit=100'),
-          api.get(`/admin/events/calendar?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`)
+          api.get(`/admin/events/calendar?year=${now.getFullYear()}&month=${now.getMonth() + 1}`),
+          api.get('/admin/contacts?is_read=false&limit=1')
         ]);
 
         const bookings: BookingItem[] = bookingsRes.data?.data || [];
@@ -35,12 +40,14 @@ export default function AdminDashboardPage() {
         setStats({
           pendingBookings: pending,
           approvedBookings: approved,
-          totalBookings: bookings.length,
-          upcomingEvents: calendar.total_events || 0,
-          activeConflicts: calendar.date_conflicts?.length || 0
+          totalBookings: bookingsRes.data?.meta?.total ?? bookings.length,
+          upcomingEvents: calendar.total_events_in_month ?? calendar.total_events ?? 0,
+          activeConflicts: calendar.date_conflicts?.length || 0,
+          unreadContacts: contactsRes.data?.meta?.total ?? 0
         });
       } catch (err) {
         console.error('Failed to load dashboard statistics', err);
+        setError('Unable to load live dashboard metrics. Please check backend connectivity.');
       } finally {
         setLoading(false);
       }
@@ -55,6 +62,12 @@ export default function AdminDashboardPage() {
         <h1 className="text-3xl font-serif text-neutral-100 mt-1">Operational Dashboard</h1>
         <p className="text-sm text-neutral-400 mt-1">Real-time status of bookings, production pipeline, and studio management.</p>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono">
+          {error}
+        </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -87,7 +100,9 @@ export default function AdminDashboardPage() {
           <div className={`text-3xl font-serif font-bold mt-2 ${stats.activeConflicts > 0 ? 'text-red-400' : 'text-neutral-400'}`}>
             {loading ? '—' : stats.activeConflicts}
           </div>
-          <p className="text-xs text-neutral-400 mt-2">Dates with 2+ overlapping production shoots</p>
+          <p className="text-xs text-neutral-400 mt-2">
+            Dates with 2+ overlapping shoots ({loading ? '—' : stats.unreadContacts} unread inquiries)
+          </p>
         </div>
       </div>
 
@@ -114,7 +129,7 @@ export default function AdminDashboardPage() {
           className="bg-neutral-900/60 hover:bg-neutral-900 border border-neutral-800 hover:border-amber-400/40 rounded-xl p-6 transition group"
         >
           <h2 className="text-lg font-serif text-neutral-100 group-hover:text-amber-400 transition">CMS & Content &rarr;</h2>
-          <p className="text-xs text-neutral-400 mt-2">Update packages, portfolio items, and homepage content with instant on-demand cache revalidation.</p>
+          <p className="text-xs text-neutral-400 mt-2">Update packages, portfolio items, homepage, testimonials, and about content with instant cache revalidation.</p>
         </Link>
       </div>
     </div>

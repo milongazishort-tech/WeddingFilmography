@@ -48,9 +48,9 @@ export class PdfService {
       doc.text(`Season: ${booking.package_snapshot.season || 'Standard Season'}`, 40, 260);
 
       doc.fillColor('#0D0D0D').font('Helvetica-Bold');
-      doc.text(`Package Price: ৳${booking.package_snapshot.applied_price.toString()}`, 300, 230);
-      doc.text(`Required Advance: ৳${booking.package_snapshot.advance_amount.toString()}`, 300, 245);
-      doc.fillColor('#D4AF37').text(`Remaining Balance: ৳${booking.remaining_balance.toString()}`, 300, 260);
+      doc.text(`Package Price: BDT ${booking.package_snapshot.applied_price.toString()}`, 300, 230);
+      doc.text(`Required Advance: BDT ${booking.package_snapshot.advance_amount.toString()}`, 300, 245);
+      doc.fillColor('#D4AF37').text(`Remaining Balance: BDT ${booking.remaining_balance.toString()}`, 300, 260);
 
       doc.moveTo(40, 285).lineTo(555, 285).strokeColor('#E4E4E7').stroke();
 
@@ -80,7 +80,7 @@ export class PdfService {
           doc.fillColor('#D97706').text(p.status, 380, yPos);
         }
 
-        doc.fillColor('#0D0D0D').font('Helvetica-Bold').text(`৳${p.amount.toString()}`, 480, yPos, { align: 'right' });
+        doc.fillColor('#0D0D0D').font('Helvetica-Bold').text(`BDT ${p.amount.toString()}`, 480, yPos, { align: 'right' });
         yPos += 20;
       });
 
@@ -130,13 +130,13 @@ export class PdfService {
       doc.font('Helvetica-Bold').text(String(overall.total_bookings || 0), 220, y);
 
       doc.font('Helvetica').text('Gross Contract Value:', 40, y + 20);
-      doc.font('Helvetica-Bold').text(`৳${overall.total_contract_value?.toLocaleString() || '0'}`, 220, y + 20);
+      doc.font('Helvetica-Bold').text(`BDT ${overall.total_contract_value?.toLocaleString() || '0'}`, 220, y + 20);
 
       doc.font('Helvetica').text('Net Verified Collected Cash:', 40, y + 40);
-      doc.fillColor('#16A34A').font('Helvetica-Bold').text(`৳${overall.total_collected_cash?.toLocaleString() || '0'}`, 220, y + 40);
+      doc.fillColor('#16A34A').font('Helvetica-Bold').text(`BDT ${overall.total_collected_cash?.toLocaleString() || '0'}`, 220, y + 40);
 
       doc.fillColor('#27272A').font('Helvetica').text('Outstanding Client Receivables:', 40, y + 60);
-      doc.fillColor('#DC2626').font('Helvetica-Bold').text(`৳${overall.total_outstanding_balance?.toLocaleString() || '0'}`, 220, y + 60);
+      doc.fillColor('#DC2626').font('Helvetica-Bold').text(`BDT ${overall.total_outstanding_balance?.toLocaleString() || '0'}`, 220, y + 60);
 
       doc.moveTo(40, y + 90).lineTo(555, y + 90).strokeColor('#E4E4E7').stroke();
 
@@ -158,7 +158,7 @@ export class PdfService {
         doc.fillColor('#27272A').fontSize(9).font('Helvetica');
         doc.text(m._id || 'Unknown', 40, y);
         doc.text(String(m.transaction_count || 0), 220, y);
-        doc.fillColor('#0D0D0D').font('Helvetica-Bold').text(`৳${m.total_collected?.toLocaleString() || '0'}`, 450, y, { align: 'right' });
+        doc.fillColor('#0D0D0D').font('Helvetica-Bold').text(`BDT ${m.total_collected?.toLocaleString() || '0'}`, 450, y, { align: 'right' });
         y += 20;
       });
 

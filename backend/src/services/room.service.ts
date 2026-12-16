@@ -25,6 +25,14 @@ export class RoomService {
    * Admin: Create new private photo selection room
    */
   public static async createRoom(data: ICreateRoomDTO): Promise<IPhotoRoom> {
+    if (!data.room_name || !data.room_name.trim()) {
+      throw new BadRequestError('Room name is required.');
+    }
+    const selectionLimit = Number(data.selection_limit);
+    if (!Number.isFinite(selectionLimit) || selectionLimit < 1) {
+      throw new BadRequestError('Selection limit must be at least 1.');
+    }
+
     const private_link_token = crypto.randomBytes(16).toString('hex');
 
     let hashedPassword: string | null = null;
@@ -33,10 +41,10 @@ export class RoomService {
     }
 
     const room = await PhotoRoom.create({
-      room_name: data.room_name,
-      watermark_text: data.watermark_text || 'WEDDING FILMOGRAPHY',
-      description: data.description || 'Please select your favorite photos for album and retouching.',
-      selection_limit: data.selection_limit,
+      room_name: data.room_name.trim(),
+      watermark_text: data.watermark_text?.trim() || 'WEDDING FILMOGRAPHY',
+      description: data.description?.trim() || 'Please select your favorite photos for album and retouching.',
+      selection_limit: selectionLimit,
       password: hashedPassword,
       expiry_date: data.expiry_date ? new Date(data.expiry_date) : null,
       booking_id: data.booking_id || null,
@@ -97,7 +105,7 @@ export class RoomService {
    */
   public static async generatePresignedUploadUrls(
     roomId: string,
-    files: Array<{ filename: string; contentType?: string }>
+    files: Array<{ filename: string; contentType?: string; content_type?: string }>
   ): Promise<Array<{ filename: string; original_key: string; upload_url: string }>> {
     const room = await PhotoRoom.findById(roomId);
     if (!room) throw new NotFoundError('Photo selection room');
@@ -107,10 +115,11 @@ export class RoomService {
         const fileExt = path.extname(f.filename) || '.jpg';
         const fileUuid = crypto.randomUUID();
         const original_key = `private/originals/${roomId}/${fileUuid}${fileExt}`;
+        const mimeType = f.contentType || f.content_type || 'image/jpeg';
 
         const upload_url = await StorageService.getPresignedUploadUrl(
           original_key,
-          f.contentType || 'image/jpeg',
+          mimeType,
           R2_CONFIG.privateBucket,
           3600
         );
@@ -204,6 +213,26 @@ export class RoomService {
     const room = await PhotoRoom.findByIdAndUpdate(roomId, { is_locked: isLocked }, { new: true });
     if (!room) throw new NotFoundError('Photo selection room');
     return room;
+  }
+
+  /**
+   * Admin: Delete room, its photos, and clean up R2 storage folders
+   */
+  public static async deleteRoom(roomId: string): Promise<void> {
+    const room = await PhotoRoom.findByIdAndDelete(roomId);
+    if (!room) throw new NotFoundError('Photo selection room');
+
+    await Photo.deleteMany({ room_id: room._id });
+
+    // Best-effort cleanup of R2 storage folders
+    try {
+      await Promise.all([
+        StorageService.deleteFolder(`private/originals/${roomId}/`, R2_CONFIG.privateBucket),
+        StorageService.deleteFolder(`public/watermarked/${roomId}/`, R2_CONFIG.publicBucket)
+      ]);
+    } catch (err: any) {
+      logger.warn(`[RoomService] R2 folder cleanup warning for room ${roomId}: ${err.message}`);
+    }
   }
 
   /**
