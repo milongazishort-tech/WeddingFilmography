@@ -1119,13 +1119,18 @@ export default function AdminCmsPage() {
                   <label className="block text-xs text-neutral-400 mb-1">Media Type</label>
                   <select
                     value={portfolioForm.media_type}
-                    onChange={(e) =>
-                      setPortfolioForm({ ...portfolioForm, media_type: e.target.value as 'photo' | 'video' })
-                    }
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'photo' | 'video';
+                      setPortfolioForm({
+                        ...portfolioForm,
+                        media_type: nextType,
+                        category: nextType === 'photo' ? 'Photography' : 'Cinematography'
+                      });
+                    }}
                     className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
                   >
                     <option value="video">Video (YouTube)</option>
-                    <option value="photo">Photo (R2 Key)</option>
+                    <option value="photo">Photo (Upload / URL / Key)</option>
                   </select>
                 </div>
                 <div>
@@ -1182,16 +1187,55 @@ export default function AdminCmsPage() {
                   />
                 </div>
               ) : (
-                <div>
-                  <label className="block text-xs text-neutral-400 mb-1">R2 Image Key</label>
+                <div className="space-y-2">
+                  <label className="block text-xs text-neutral-400">Upload Photo or Paste Image URL / Key</label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const res = await api.post(
+                          `/admin/cms/portfolio/upload?filename=${encodeURIComponent(file.name)}`,
+                          file,
+                          {
+                            headers: {
+                              'Content-Type': file.type || 'image/jpeg'
+                            }
+                          }
+                        );
+                        if (res.data?.data?.image_key) {
+                          setPortfolioForm((prev) => ({ ...prev, image_key: res.data.data.image_key }));
+                        }
+                      } catch (err) {
+                        alert(getAxiosErrorMessage(err, 'Failed to upload portfolio photo.'));
+                      }
+                    }}
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-xs text-neutral-300 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-amber-400 file:text-neutral-950 cursor-pointer"
+                  />
                   <input
                     type="text"
                     required
                     value={portfolioForm.image_key}
                     onChange={(e) => setPortfolioForm({ ...portfolioForm, image_key: e.target.value })}
                     className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
-                    placeholder="public/portfolio/wedding-01.webp"
+                    placeholder="Auto-filled after upload, or paste https://... image link"
                   />
+                  {portfolioForm.image_key && /^https?:\/\//i.test(portfolioForm.image_key) && (
+                    <div className="mt-2 rounded border border-neutral-800 bg-neutral-950 p-2 flex items-center gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={portfolioForm.image_key}
+                        alt="Preview"
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-14 object-cover rounded"
+                      />
+                      <span className="text-[11px] text-neutral-400">
+                        Preview (chobi ekhane dekhale public page eo dekhabe)
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

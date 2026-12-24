@@ -8,6 +8,7 @@ import { watermarkQueue } from '../queues/watermark.queue.js';
 import { EmailService } from './email.service.js';
 import { NotFoundError, BadRequestError, ForbiddenError } from '../utils/AppError.js';
 import { R2_CONFIG } from '../config/s3.js';
+import { processWatermark } from './watermark.processor.js';
 import { logger } from '../utils/logger.js';
 
 export interface ICreateRoomDTO {
@@ -40,13 +41,19 @@ export class RoomService {
       hashedPassword = await bcrypt.hash(data.password.trim(), 10);
     }
 
+    let parsedExpiry: Date | null = null;
+    if (data.expiry_date) {
+      const raw = String(data.expiry_date).trim();
+      parsedExpiry = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T23:59:59.999Z`) : new Date(raw);
+    }
+
     const room = await PhotoRoom.create({
       room_name: data.room_name.trim(),
       watermark_text: data.watermark_text?.trim() || 'WEDDING FILMOGRAPHY',
       description: data.description?.trim() || 'Please select your favorite photos for album and retouching.',
       selection_limit: selectionLimit,
       password: hashedPassword,
-      expiry_date: data.expiry_date ? new Date(data.expiry_date) : null,
+      expiry_date: parsedExpiry,
       booking_id: data.booking_id || null,
       private_link_token,
       is_locked: false
@@ -146,6 +153,8 @@ export class RoomService {
     if (!room) throw new NotFoundError('Photo selection room');
 
     let count = 0;
+    const inlineJobs: Array<{ photoId: string; roomId: string; originalKey: string; watermarkText: string }> = [];
+
     for (const p of photos) {
       const baseName = path.basename(p.original_key, path.extname(p.original_key));
       const watermarked_key = `public/watermarked/${roomId}/${baseName}.webp`;
@@ -158,20 +167,40 @@ export class RoomService {
         sort_order: count
       });
 
-      await watermarkQueue.add(
-        'watermark',
-        {
-          photoId: (photo._id as any).toString(),
-          roomId: (room._id as any).toString(),
-          originalKey: photo.original_key,
-          watermarkText: room.watermark_text
-        },
-        {
-          jobId: `wm_${photo._id}`
+      const jobData = {
+        photoId: (photo._id as any).toString(),
+        roomId: (room._id as any).toString(),
+        originalKey: photo.original_key,
+        watermarkText: room.watermark_text
+      };
+
+      if (StorageService.isLocalMode()) {
+        // Local storage mode: watermark in-process, no Redis worker needed
+        inlineJobs.push(jobData);
+      } else {
+        try {
+          await watermarkQueue.add('watermark', jobData, { jobId: `wm_${photo._id}` });
+        } catch (queueErr: any) {
+          logger.warn(`[RoomService] Queue unavailable (${queueErr.message}); watermarking photo ${jobData.photoId} in-process.`);
+          inlineJobs.push(jobData);
         }
-      );
+      }
 
       count++;
+    }
+
+    if (inlineJobs.length > 0) {
+      // Fire-and-forget sequential processing so the HTTP request returns quickly
+      void (async () => {
+        for (const job of inlineJobs) {
+          try {
+            await processWatermark(job);
+          } catch (err: any) {
+            logger.error(`[RoomService] In-process watermark failed for photo ${job.photoId}: ${err.message}`);
+            await Photo.findByIdAndUpdate(job.photoId, { watermark_status: 'failed' }).catch(() => undefined);
+          }
+        }
+      })();
     }
 
     logger.info(`[RoomService] Enqueued ${count} watermarking jobs for Room ${roomId}`);
@@ -233,6 +262,91 @@ export class RoomService {
     } catch (err: any) {
       logger.warn(`[RoomService] R2 folder cleanup warning for room ${roomId}: ${err.message}`);
     }
+  }
+
+  /**
+   * Admin: Update room settings (name, selection_limit, expiry_date)
+   */
+  public static async updateRoom(
+    roomId: string,
+    data: { room_name?: string; selection_limit?: number; expiry_date?: string | null }
+  ): Promise<IPhotoRoom> {
+    const update: Record<string, any> = {};
+    if (data.room_name !== undefined && data.room_name.trim()) {
+      update.room_name = data.room_name.trim();
+    }
+    if (data.selection_limit !== undefined) {
+      const limit = Number(data.selection_limit);
+      if (!Number.isFinite(limit) || limit < 1) {
+        throw new BadRequestError('Selection limit must be at least 1.');
+      }
+      update.selection_limit = limit;
+    }
+    if (data.expiry_date !== undefined) {
+      if (!data.expiry_date) {
+        update.expiry_date = null;
+      } else {
+        const raw = String(data.expiry_date).trim();
+        update.expiry_date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T23:59:59.999Z`) : new Date(raw);
+      }
+    }
+
+    const room = await PhotoRoom.findByIdAndUpdate(roomId, update, { new: true });
+    if (!room) throw new NotFoundError('Photo selection room');
+    return room;
+  }
+
+  /**
+   * Admin: List selected photos for a room with preview URLs
+   */
+  public static async getSelectedPhotos(roomId: string): Promise<{
+    room_name: string;
+    submitted_at?: Date | null;
+    photos: Array<{
+      _id: string;
+      filename: string;
+      original_key: string;
+      watermarked_url: string;
+      client_comment: string;
+      sort_order: number;
+    }>;
+  }> {
+    const room = await PhotoRoom.findById(roomId);
+    if (!room) throw new NotFoundError('Photo selection room');
+
+    const selected = await Photo.find({ room_id: roomId, is_selected: true }).sort({ sort_order: 1, _id: 1 });
+
+    return {
+      room_name: room.room_name,
+      submitted_at: room.submitted_at,
+      photos: selected.map((p) => ({
+        _id: String(p._id),
+        filename: path.basename(p.original_key),
+        original_key: p.original_key,
+        watermarked_url: StorageService.getPublicUrl(p.watermarked_key),
+        client_comment: p.client_comment || '',
+        sort_order: p.sort_order
+      }))
+    };
+  }
+
+  /**
+   * Admin: Fetch original high-res photo buffer for download
+   */
+  public static async getOriginalPhotoForDownload(
+    roomId: string,
+    photoId: string
+  ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
+    const photo = await Photo.findOne({ _id: photoId, room_id: roomId });
+    if (!photo) throw new NotFoundError('Photo');
+
+    const buffer = await StorageService.getObjectBuffer(photo.original_key, R2_CONFIG.privateBucket);
+    const filename = path.basename(photo.original_key);
+    const ext = path.extname(filename).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+
+    return { buffer, filename, contentType };
   }
 
   /**

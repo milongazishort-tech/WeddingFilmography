@@ -84,7 +84,7 @@ export default async function HomePage() {
       price: 'TK-60,000',
       oldPrice: 'TK-72,000',
       tag: 'Most Popular',
-      image: '/images/packages/pkg-platinum.jpg',
+      image: '/images/packages/pkg-platinum-package.jpg',
       features: ['2 Senior Photographers + 1 Photographer', '2 Senior Cinematographers + 1 Cinematographer', 'Drone Shoot & 400 Special Edits', 'Premium 30-Page Album']
     },
     {
@@ -92,7 +92,7 @@ export default async function HomePage() {
       price: 'TK-45,000',
       oldPrice: 'TK-55,000',
       tag: 'Grand Value',
-      image: '/images/packages/pkg-gold.jpg',
+      image: '/images/packages/pkg-gold-package.jpg',
       features: ['1 Senior Photographer + 1 Photographer', '1 Senior Cinematographer + 1 Cinematographer', 'Drone Shoot & 300 Special Edits', 'Cover Album (20 Page)']
     },
     {
@@ -100,7 +100,7 @@ export default async function HomePage() {
       price: 'TK-95,000',
       oldPrice: 'TK-1,15,000',
       tag: 'Ultra Luxury',
-      image: '/images/packages/pkg-imperial-signature.jpg',
+      image: '/images/packages/pkg-royal-package.jpg',
       features: ['Chief Creative Directors + 8 Crew Members', '4K Drone Aerial Coverage & 500 Edits', 'Master Velvet Boxed Album', 'Full Raw Footage on Portable SSD']
     }
   ];

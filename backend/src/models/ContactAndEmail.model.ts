@@ -8,6 +8,8 @@ export interface IContactMessage extends Document {
   email: string;
   message: string;
   is_read: boolean;
+  reply_message?: string;
+  replied_at?: Date;
   created_at: Date;
   updated_at: Date;
 }
@@ -17,7 +19,9 @@ const ContactMessageSchema = new Schema<IContactMessage>(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, trim: true, lowercase: true },
     message: { type: String, required: true, trim: true },
-    is_read: { type: Boolean, default: false, index: true }
+    is_read: { type: Boolean, default: false, index: true },
+    reply_message: { type: String, trim: true },
+    replied_at: { type: Date }
   },
   {
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
@@ -33,7 +37,7 @@ export const ContactMessage = mongoose.model<IContactMessage>('ContactMessage', 
 // ==========================================
 export interface IEmailLog extends Document {
   booking_id?: Types.ObjectId | null;
-  email_type: 'booking_received' | 'booking_confirmed' | 'booking_rejected' | 'admin_notification' | 'room_link';
+  email_type: 'booking_received' | 'booking_confirmed' | 'booking_rejected' | 'admin_notification' | 'room_link' | 'contact_reply';
   recipient: string;
   status: 'sent' | 'failed';
   error?: string;
@@ -45,7 +49,7 @@ const EmailLogSchema = new Schema<IEmailLog>({
   email_type: {
     type: String,
     required: true,
-    enum: ['booking_received', 'booking_confirmed', 'booking_rejected', 'admin_notification', 'room_link']
+    enum: ['booking_received', 'booking_confirmed', 'booking_rejected', 'admin_notification', 'room_link', 'contact_reply']
   },
   recipient: { type: String, required: true, trim: true },
   status: { type: String, required: true, enum: ['sent', 'failed'], index: true },

@@ -353,6 +353,7 @@ export default function ClientGalleryPage({ params }: { params: { token: string 
                     src={photo.watermarked_url}
                     alt={`Photo ${photo.sort_order + 1}`}
                     fill
+                    unoptimized
                     sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                     className="object-cover group-hover:scale-105 transition duration-300"
                   />
@@ -483,6 +484,7 @@ export default function ClientGalleryPage({ params }: { params: { token: string 
                 src={activePhoto.watermarked_url}
                 alt="Selected preview"
                 fill
+                unoptimized
                 sizes="100vw"
                 className="object-contain"
                 priority

@@ -88,8 +88,12 @@ export default function PortfolioPage() {
                   <div className="aspect-[4/5] w-full bg-zinc-900 relative">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={item.image_url || '/placeholder.jpg'}
+                      src={item.image_url || '/images/packages/pkg-wedding-photography.jpg'}
                       alt="Wedding still"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.src = '/images/packages/pkg-wedding-photography.jpg';
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>

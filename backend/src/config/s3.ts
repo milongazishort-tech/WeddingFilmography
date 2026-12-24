@@ -16,6 +16,16 @@ export const s3Client = new S3Client({
   }
 });
 
+const PLACEHOLDER_PATTERN = /your_|your-|xxx|changeme|example/i;
+
+/**
+ * True only when real Cloudflare R2 credentials are configured (not empty / not placeholder values).
+ */
+export const isR2Configured = (): boolean =>
+  [R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY].every(
+    (v) => v.trim().length > 0 && !PLACEHOLDER_PATTERN.test(v)
+  );
+
 export const R2_CONFIG = {
   privateBucket: process.env.R2_PRIVATE_BUCKET || process.env.R2_BUCKET_PRIVATE || 'wfg-private',
   publicBucket: process.env.R2_PUBLIC_BUCKET || process.env.R2_BUCKET_PUBLIC || 'wfg-public',

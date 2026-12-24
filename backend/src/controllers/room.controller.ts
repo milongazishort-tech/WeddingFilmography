@@ -77,6 +77,42 @@ export class RoomController {
     }
   }
 
+  public static async updateRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const room = await RoomService.updateRoom(req.params.id as string, req.body);
+      res.json({
+        success: true,
+        message: 'Room updated successfully.',
+        data: room
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async getSelectedPhotos(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await RoomService.getSelectedPhotos(req.params.id as string);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async downloadOriginalPhoto(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { buffer, filename, contentType } = await RoomService.getOriginalPhotoForDownload(
+        req.params.id as string,
+        req.params.photoId as string
+      );
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   public static async setRoomLock(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { is_locked } = req.body;

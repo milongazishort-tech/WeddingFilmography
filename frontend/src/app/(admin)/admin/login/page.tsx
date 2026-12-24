@@ -27,8 +27,14 @@ function LoginForm() {
       router.push(safeRedirect);
       router.refresh();
     } catch (err: unknown) {
-      if (axios.isAxiosError(err) && err.response?.data?.error?.message) {
-        setError(err.response.data.error.message);
+      if (axios.isAxiosError(err)) {
+        if (err.response?.data?.error?.message) {
+          setError(err.response.data.error.message);
+        } else if (!err.response) {
+          setError('Cannot reach backend server (http://localhost:5000). Please make sure the backend is running.');
+        } else {
+          setError('Invalid credentials or login failed.');
+        }
       } else {
         setError('Invalid credentials or login failed.');
       }

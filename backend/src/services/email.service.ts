@@ -7,7 +7,7 @@ import { Types } from 'mongoose';
 
 export interface ISendEmailOptions {
   bookingId?: Types.ObjectId | null;
-  emailType: 'booking_received' | 'booking_confirmed' | 'booking_rejected' | 'admin_notification' | 'room_link';
+  emailType: 'booking_received' | 'booking_confirmed' | 'booking_rejected' | 'admin_notification' | 'room_link' | 'contact_reply';
   recipient: string;
   subject: string;
   html: string;
@@ -22,18 +22,25 @@ export class EmailService {
   /**
    * Dispatch transactional email with Resend API or SMTP fallback
    */
-  public static async sendEmail(options: ISendEmailOptions): Promise<boolean> {
+  public static async sendEmailDetailed(
+    options: ISendEmailOptions
+  ): Promise<{ success: boolean; error?: string }> {
     const { bookingId, emailType, recipient, subject, html, attachment } = options;
     logger.info(`[Email Service] Attempting to send '${emailType}' email to ${recipient}...`);
 
     try {
       const settings = await SiteSettings.findOne();
       const smtpConfig = settings?.smtp_config;
-      const fromEmail = smtpConfig?.from_email || 'bookings@weddingfilmography.com';
+      const isGmailSmtp = (process.env.SMTP_HOST || '').includes('gmail.com');
+      const fromEmail =
+        (isGmailSmtp && process.env.SMTP_USER) ||
+        smtpConfig?.from_email ||
+        process.env.SMTP_USER ||
+        'bookings@weddingfilmography.com';
       const fromName = smtpConfig?.from_name || 'Wedding Filmography';
       const from = `${fromName} <${fromEmail}>`;
 
-      // 1. Try Resend if configured
+      // 1. Try Resend if configured and SMTP_PROVIDER is not explicitly forced to 'smtp'
       const resendApiKey =
         (smtpConfig?.api_key && !smtpConfig.api_key.includes('placeholder') && !smtpConfig.api_key.includes('xxxx')
           ? smtpConfig.api_key
@@ -42,7 +49,7 @@ export class EmailService {
           ? process.env.RESEND_API_KEY
           : undefined);
 
-      if (smtpConfig?.provider === 'resend' && resendApiKey) {
+      if (process.env.SMTP_PROVIDER !== 'smtp' && smtpConfig?.provider === 'resend' && resendApiKey) {
         const resend = new Resend(resendApiKey);
         await resend.emails.send({
           from,
@@ -60,20 +67,25 @@ export class EmailService {
         });
       } else {
         // 2. Nodemailer SMTP Fallback / Custom SMTP
-        const smtpPass =
+        const rawSmtpPass =
           (smtpConfig?.provider === 'smtp' && smtpConfig?.api_key && !smtpConfig.api_key.includes('placeholder')
             ? smtpConfig.api_key
             : undefined) ||
           process.env.SMTP_PASS ||
           'secret';
+        const smtpPass = rawSmtpPass.replace(/\s+/g, '');
 
+        const port = parseInt(process.env.SMTP_PORT || '587', 10);
         const transporter = nodemailer.createTransport({
           host: process.env.SMTP_HOST || 'smtp.ethereal.email',
-          port: parseInt(process.env.SMTP_PORT || '587', 10),
-          secure: false,
+          port,
+          secure: port === 465,
           auth: {
             user: process.env.SMTP_USER || 'dev@weddingfilmography.com',
             pass: smtpPass
+          },
+          tls: {
+            rejectUnauthorized: false
           }
         });
 
@@ -104,8 +116,9 @@ export class EmailService {
       });
 
       logger.info(`[Email Service] Email '${emailType}' successfully sent to ${recipient}`);
-      return true;
+      return { success: true };
     } catch (error: any) {
+      const errMsg = error?.message || 'Unknown email dispatch error';
       logger.error(`[Email Service] Failed to send '${emailType}' email to ${recipient}:`, error);
 
       // Record failed dispatch in EmailLog without blocking calling code
@@ -115,15 +128,23 @@ export class EmailService {
           email_type: emailType,
           recipient,
           status: 'failed',
-          error: error.message || 'Unknown email dispatch error',
+          error: errMsg,
           sent_at: new Date()
         });
       } catch (logErr) {
         logger.error('[Email Service] Failed to write to email_logs:', logErr);
       }
 
-      return false;
+      return { success: false, error: errMsg };
     }
+  }
+
+  /**
+   * Dispatch transactional email with Resend API or SMTP fallback
+   */
+  public static async sendEmail(options: ISendEmailOptions): Promise<boolean> {
+    const res = await this.sendEmailDetailed(options);
+    return res.success;
   }
 
   /**

@@ -21,6 +21,15 @@ interface PhotoRoomItem {
   created_at: string;
 }
 
+interface SelectedPhotoItem {
+  _id: string;
+  filename: string;
+  original_key: string;
+  watermarked_url: string;
+  client_comment: string;
+  sort_order: number;
+}
+
 export default function AdminRoomsPage() {
   const [rooms, setRooms] = useState<PhotoRoomItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,6 +56,21 @@ export default function AdminRoomsPage() {
     total: 0,
     statusText: ''
   });
+
+  // Post-Upload Shareable Link Modal
+  const [shareRoom, setShareRoom] = useState<{ room: PhotoRoomItem; count: number } | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+
+  // Selected Photos Preview & Download Modal
+  const [selectionsModal, setSelectionsModal] = useState<{
+    room: PhotoRoomItem;
+    photos: SelectedPhotoItem[];
+    loading: boolean;
+  } | null>(null);
+  const [downloadingAll, setDownloadingAll] = useState(false);
+
+  // Edit Expiry Modal
+  const [expiryModal, setExpiryModal] = useState<{ room: PhotoRoomItem; expiry_date: string } | null>(null);
 
   const loadRooms = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -75,7 +99,66 @@ export default function AdminRoomsPage() {
       loadRooms(true);
     }, 4000);
 
-    return () => clearInterval(timer);
+    const handleOpenSelections = async (room: PhotoRoomItem) => {
+    setSelectionsModal({ room, photos: [], loading: true });
+    try {
+      const res = await api.get(`/admin/rooms/${room._id}/selected-photos`);
+      setSelectionsModal({
+        room,
+        photos: res.data?.data?.photos || [],
+        loading: false
+      });
+    } catch {
+      alert('Failed to load selected photos.');
+      setSelectionsModal(null);
+    }
+  };
+
+  const handleDownloadPhoto = async (roomId: string, photoId: string, filename: string) => {
+    try {
+      const res = await api.get(`/admin/rooms/${roomId}/photos/${photoId}/download`, {
+        responseType: 'blob'
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      alert(`Failed to download ${filename}.`);
+    }
+  };
+
+  const handleDownloadAllSelected = async () => {
+    if (!selectionsModal || selectionsModal.photos.length === 0) return;
+    setDownloadingAll(true);
+    try {
+      for (const p of selectionsModal.photos) {
+        await handleDownloadPhoto(selectionsModal.room._id, p._id, p.filename);
+      }
+    } finally {
+      setDownloadingAll(false);
+    }
+  };
+
+  const handleSaveExpiry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!expiryModal) return;
+    try {
+      await api.patch(`/admin/rooms/${expiryModal.room._id}`, {
+        expiry_date: expiryModal.expiry_date || null
+      });
+      setExpiryModal(null);
+      await loadRooms();
+    } catch {
+      alert('Failed to update expiry date.');
+    }
+  };
+
+  return () => clearInterval(timer);
   }, [rooms, loadRooms]);
 
   const handleCopyLink = (room: PhotoRoomItem) => {
@@ -189,13 +272,20 @@ export default function AdminRoomsPage() {
           statusText: `Uploading ${file.name} directly to R2 (${i + 1}/${fileList.length})...`
         });
 
-        const uploadResponse = await fetch(item.upload_url, {
-          method: 'PUT',
-          body: file,
-          headers: {
-            'Content-Type': file.type || 'image/jpeg'
-          }
-        });
+        let uploadResponse: Response;
+        try {
+          uploadResponse = await fetch(item.upload_url, {
+            method: 'PUT',
+            body: file,
+            headers: {
+              'Content-Type': file.type || 'image/jpeg'
+            }
+          });
+        } catch {
+          throw new Error(
+            `Could not reach R2 storage while uploading ${file.name}. Check that the R2 credentials in backend/.env are correct and that the R2 bucket CORS policy allows PUT from ${window.location.origin}.`
+          );
+        }
 
         if (!uploadResponse.ok) {
           throw new Error(`Failed to upload ${file.name} to R2 storage (HTTP ${uploadResponse.status}).`);
@@ -214,9 +304,11 @@ export default function AdminRoomsPage() {
         photos: uploadedPhotos
       });
 
-      alert(`Successfully uploaded ${uploadedPhotos.length} photos! Watermarking worker is processing images.`);
+      const finishedRoom = uploadRoom;
       setUploadRoom(null);
       setSelectedFiles(null);
+      setShareCopied(false);
+      setShareRoom({ room: finishedRoom, count: uploadedPhotos.length });
       await loadRooms();
     } catch (err: unknown) {
       const msg = axios.isAxiosError(err) && err.response?.data?.error?.message
@@ -227,6 +319,65 @@ export default function AdminRoomsPage() {
       alert(`Upload error: ${msg}`);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleOpenSelections = async (room: PhotoRoomItem) => {
+    setSelectionsModal({ room, photos: [], loading: true });
+    try {
+      const res = await api.get(`/admin/rooms/${room._id}/selected-photos`);
+      setSelectionsModal({
+        room,
+        photos: res.data?.data?.photos || [],
+        loading: false
+      });
+    } catch {
+      alert('Failed to load selected photos.');
+      setSelectionsModal(null);
+    }
+  };
+
+  const handleDownloadPhoto = async (roomId: string, photoId: string, filename: string) => {
+    try {
+      const res = await api.get(`/admin/rooms/${roomId}/photos/${photoId}/download`, {
+        responseType: 'blob'
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      alert(`Failed to download ${filename}.`);
+    }
+  };
+
+  const handleDownloadAllSelected = async () => {
+    if (!selectionsModal || selectionsModal.photos.length === 0) return;
+    setDownloadingAll(true);
+    try {
+      for (const p of selectionsModal.photos) {
+        await handleDownloadPhoto(selectionsModal.room._id, p._id, p.filename);
+      }
+    } finally {
+      setDownloadingAll(false);
+    }
+  };
+
+  const handleSaveExpiry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!expiryModal) return;
+    try {
+      await api.patch(`/admin/rooms/${expiryModal.room._id}`, {
+        expiry_date: expiryModal.expiry_date || null
+      });
+      setExpiryModal(null);
+      await loadRooms();
+    } catch {
+      alert('Failed to update expiry date.');
     }
   };
 
@@ -323,8 +474,32 @@ export default function AdminRoomsPage() {
                     </td>
                     <td className="px-6 py-4 text-xs font-mono">
                       <div>{room.has_password ? '🔒 Password Protected' : '🌐 Open Link'}</div>
-                      <div className="text-neutral-400 text-[10px]">
-                        {room.expiry_date ? `Expires: ${new Date(room.expiry_date).toLocaleDateString()}` : 'No Expiry'}
+                      <div className="text-neutral-400 text-[10px] flex items-center gap-1.5 flex-wrap">
+                        <span>{room.expiry_date ? `Expires: ${new Date(room.expiry_date).toLocaleDateString()}` : 'No Expiry'}</span>
+                        {room.expiry_date && new Date(room.expiry_date) < new Date() && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.patch(`/admin/rooms/${room._id}`, { expiry_date: null });
+                              await loadRooms();
+                            }}
+                            className="bg-red-500/20 text-red-300 border border-red-500/40 px-1.5 py-0.5 rounded hover:bg-red-500/30"
+                          >
+                            Expired &middot; Click to Activate
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpiryModal({
+                              room,
+                              expiry_date: room.expiry_date ? room.expiry_date.slice(0, 10) : ''
+                            })
+                          }
+                          className="text-amber-400 hover:underline"
+                        >
+                          Edit
+                        </button>
                       </div>
                     </td>
                     <td className="px-6 py-4">
@@ -349,6 +524,14 @@ export default function AdminRoomsPage() {
                         className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-2.5 py-1 rounded text-xs transition"
                       >
                         {room.is_locked ? 'Unlock' : 'Lock'}
+                      </button>
+
+                      <button
+                        onClick={() => handleOpenSelections(room)}
+                        disabled={room.selected_photos === 0}
+                        className="bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded text-xs transition disabled:opacity-40"
+                      >
+                        View ({room.selected_photos})
                       </button>
 
                       <button
@@ -443,6 +626,7 @@ export default function AdminRoomsPage() {
                   <label className="block text-xs text-neutral-400 mb-1">Expiry Date (Optional)</label>
                   <input
                     type="date"
+                    min={new Date().toISOString().slice(0, 10)}
                     value={createForm.expiry_date}
                     onChange={(e) => setCreateForm({ ...createForm, expiry_date: e.target.value })}
                     className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
@@ -536,6 +720,186 @@ export default function AdminRoomsPage() {
               >
                 {uploading ? 'Uploading to R2...' : `Start Direct Upload (${selectedFiles?.length || 0})`}
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Share Client Link Modal after Upload */}
+      {shareRoom && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+              <div>
+                <h3 className="font-serif text-lg text-emerald-400">Upload Complete!</h3>
+                <p className="text-xs text-neutral-400">
+                  {shareRoom.count} photo{shareRoom.count > 1 ? 's' : ''} uploaded to {shareRoom.room.room_name}.
+                </p>
+              </div>
+              <button onClick={() => setShareRoom(null)} className="text-neutral-400 text-xl font-bold">&times;</button>
+            </div>
+
+            <p className="text-xs text-neutral-300">
+              Copy and send this private link to your client. They can view the watermarked photos, select their favorites, and submit:
+            </p>
+
+            <div className="flex items-center gap-2 bg-neutral-950 border border-neutral-800 rounded-lg p-2.5">
+              <input
+                type="text"
+                readOnly
+                value={`${typeof window !== 'undefined' ? window.location.origin : ''}/gallery/${shareRoom.room.private_link_token}`}
+                className="flex-1 bg-transparent text-xs font-mono text-amber-300 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const url = `${window.location.origin}/gallery/${shareRoom.room.private_link_token}`;
+                  navigator.clipboard.writeText(url);
+                  setShareCopied(true);
+                  setTimeout(() => setShareCopied(false), 2000);
+                }}
+                className="bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold px-3 py-1.5 rounded text-xs"
+              >
+                {shareCopied ? 'Copied!' : 'Copy Link'}
+              </button>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <a
+                href={`/gallery/${shareRoom.room.private_link_token}`}
+                target="_blank"
+                rel="noreferrer"
+                className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-4 py-2 rounded text-xs font-semibold"
+              >
+                Open Client Gallery &rarr;
+              </a>
+              <button
+                type="button"
+                onClick={() => setShareRoom(null)}
+                className="bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/30 px-4 py-2 rounded text-xs font-semibold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selected Photos Preview & Download Modal */}
+      {selectionsModal && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 p-5">
+              <div>
+                <h3 className="font-serif text-lg text-neutral-100">
+                  Selected Photos &mdash; {selectionsModal.room.room_name}
+                </h3>
+                <p className="text-xs text-neutral-400">
+                  {selectionsModal.photos.length} photo{selectionsModal.photos.length === 1 ? '' : 's'} selected by client
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                {selectionsModal.photos.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={downloadingAll}
+                    onClick={handleDownloadAllSelected}
+                    className="bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold px-3.5 py-2 rounded text-xs disabled:opacity-50"
+                  >
+                    {downloadingAll ? 'Downloading...' : `Download All (${selectionsModal.photos.length})`}
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectionsModal(null)}
+                  className="text-neutral-400 hover:text-white text-xl font-bold"
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              {selectionsModal.loading ? (
+                <p className="text-center text-neutral-400 text-sm py-12">Loading selected photos...</p>
+              ) : selectionsModal.photos.length === 0 ? (
+                <p className="text-center text-neutral-400 text-sm py-12">No photos selected yet.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  {selectionsModal.photos.map((photo) => (
+                    <div
+                      key={photo._id}
+                      className="bg-neutral-950 border border-neutral-800 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <div className="relative aspect-[4/5] bg-neutral-900">
+                        <img
+                          src={photo.watermarked_url}
+                          alt={photo.filename}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-2.5 space-y-2 flex-1 flex flex-col justify-between">
+                        <div>
+                          <p className="text-[11px] font-mono text-neutral-300 truncate">{photo.filename}</p>
+                          {photo.client_comment && (
+                            <p className="text-[11px] text-amber-300 mt-1 line-clamp-2">
+                              &ldquo;{photo.client_comment}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPhoto(selectionsModal.room._id, photo._id, photo.filename)}
+                          className="w-full bg-neutral-800 hover:bg-amber-400 hover:text-neutral-950 text-neutral-200 text-xs font-semibold py-1.5 rounded transition"
+                        >
+                          Download Original
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Expiry Modal */}
+      {expiryModal && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+              <h3 className="font-serif text-base text-neutral-100">Update Expiry Date</h3>
+              <button onClick={() => setExpiryModal(null)} className="text-neutral-400 text-xl font-bold">&times;</button>
+            </div>
+            <form onSubmit={handleSaveExpiry} className="space-y-4">
+              <div>
+                <label className="block text-xs text-neutral-400 mb-1">Expiry Date (leave blank for No Expiry)</label>
+                <input
+                  type="date"
+                  value={expiryModal.expiry_date}
+                  onChange={(e) => setExpiryModal({ ...expiryModal, expiry_date: e.target.value })}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
+                />
+              </div>
+              <div className="flex justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.patch(`/admin/rooms/${expiryModal.room._id}`, { expiry_date: null });
+                    setExpiryModal(null);
+                    await loadRooms();
+                  }}
+                  className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-3 py-2 rounded text-xs"
+                >
+                  Remove Expiry
+                </button>
+                <button
+                  type="submit"
+                  className="bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold px-4 py-2 rounded text-xs"
+                >
+                  Save
+                </button>
+              </div>
             </form>
           </div>
         </div>

@@ -46,6 +46,19 @@ export const seedDatabase = async (): Promise<void> => {
       console.log('  -> Pitol Admin created (pitolvai@gmail.com / 12345678)');
     }
 
+    // 1c. Seed Studio Admin (biyebuzz@gmail.com)
+    const existingBiyeBuzzAdmin = await AdminUser.findOne({ email: 'biyebuzz@gmail.com' });
+    if (!existingBiyeBuzzAdmin) {
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash('BIYEBUZZ@45', salt);
+      await AdminUser.create({
+        email: 'biyebuzz@gmail.com',
+        password_hash: hashedPassword,
+        role: 'admin'
+      });
+      console.log('  -> BiyeBuzz Admin created (biyebuzz@gmail.com / BIYEBUZZ@45)');
+    }
+
     // 2. Seed Atomic Counter for Order ID
     const existingCounter = await Counter.findById('order_id');
     if (!existingCounter) {

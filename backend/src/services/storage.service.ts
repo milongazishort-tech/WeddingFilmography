@@ -6,12 +6,28 @@ import {
   GetObjectCommand
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { s3Client, R2_CONFIG } from '../config/s3.js';
+import { s3Client, R2_CONFIG, isR2Configured } from '../config/s3.js';
 import { Readable } from 'stream';
+import {
+  createLocalUploadUrl,
+  readLocalFile,
+  writeLocalFile,
+  deleteLocalFile,
+  deleteLocalFolder,
+  getBackendPublicUrl
+} from './localStorage.service.js';
 
 export class StorageService {
   /**
+   * True when Cloudflare R2 is not configured and files are stored on local disk instead.
+   */
+  public static isLocalMode(): boolean {
+    return !isR2Configured();
+  }
+
+  /**
    * Generate presigned URL for direct browser-to-R2 upload
+   * (or a signed backend URL when running in local storage mode)
    */
   public static async getPresignedUploadUrl(
     key: string,
@@ -19,6 +35,10 @@ export class StorageService {
     bucket = R2_CONFIG.privateBucket,
     expiresIn = 3600
   ): Promise<string> {
+    if (this.isLocalMode()) {
+      return createLocalUploadUrl(bucket, key, expiresIn);
+    }
+
     const command = new PutObjectCommand({
       Bucket: bucket,
       Key: key,
@@ -35,6 +55,10 @@ export class StorageService {
     key: string,
     bucket = R2_CONFIG.privateBucket
   ): Promise<Buffer> {
+    if (this.isLocalMode()) {
+      return readLocalFile(bucket, key);
+    }
+
     const command = new GetObjectCommand({
       Bucket: bucket,
       Key: key
@@ -63,6 +87,11 @@ export class StorageService {
     contentType: string,
     bucket = R2_CONFIG.publicBucket
   ): Promise<void> {
+    if (this.isLocalMode()) {
+      await writeLocalFile(bucket, key, buffer);
+      return;
+    }
+
     const command = new PutObjectCommand({
       Bucket: bucket,
       Key: key,
@@ -80,6 +109,11 @@ export class StorageService {
     key: string,
     bucket = R2_CONFIG.privateBucket
   ): Promise<void> {
+    if (this.isLocalMode()) {
+      await deleteLocalFile(bucket, key);
+      return;
+    }
+
     const command = new DeleteObjectCommand({
       Bucket: bucket,
       Key: key
@@ -94,6 +128,11 @@ export class StorageService {
     prefix: string,
     bucket = R2_CONFIG.privateBucket
   ): Promise<void> {
+    if (this.isLocalMode()) {
+      await deleteLocalFolder(bucket, prefix);
+      return;
+    }
+
     const listCommand = new ListObjectsV2Command({
       Bucket: bucket,
       Prefix: prefix
@@ -120,6 +159,14 @@ export class StorageService {
    * Get public CDN URL for a key
    */
   public static getPublicUrl(key: string): string {
-    return `${R2_CONFIG.publicDomain.replace(/\/$/, '')}/${key.replace(/^\//, '')}`;
+    if (!key) return '';
+    if (/^https?:\/\//i.test(key) || key.startsWith('/images/')) {
+      return key;
+    }
+    const cleanKey = key.replace(/^\//, '');
+    if (this.isLocalMode()) {
+      return `${getBackendPublicUrl()}/media/${cleanKey}`;
+    }
+    return `${R2_CONFIG.publicDomain.replace(/\/$/, '')}/${cleanKey}`;
   }
 }

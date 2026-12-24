@@ -13,17 +13,42 @@ export default function ContactPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const payload = {
+      name: form.name.trim(),
+      email: form.email.trim(),
+      message: form.message.trim()
+    };
+
+    // Client-side validation (mirrors backend rules)
+    if (payload.name.length < 2) {
+      setErrorMsg('Name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(payload.email)) {
+      setErrorMsg('Please enter a valid email address (e.g. name@example.com).');
+      return;
+    }
+    if (payload.message.length < 5) {
+      setErrorMsg('Message must be at least 5 characters.');
+      return;
+    }
+
     try {
       setSubmitting(true);
       setErrorMsg('');
-      const res = await api.post('/public/contact', form);
+      const res = await api.post('/public/contact', payload);
       if (res.data?.success) {
         setSubmitted(true);
         setForm({ name: '', email: '', message: '' });
       }
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: { message?: string } } } };
-      setErrorMsg(error.response?.data?.error?.message || 'Failed to send message. Please try again.');
+      const error = err as {
+        response?: { data?: { error?: { message?: string; details?: { field?: string; message?: string }[] } } };
+      };
+      const apiError = error.response?.data?.error;
+      const detailMsg = apiError?.details?.map((d) => d.message).filter(Boolean).join(' ');
+      setErrorMsg(detailMsg || apiError?.message || 'Failed to send message. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -109,6 +134,7 @@ export default function ContactPage() {
                   <input
                     type="text"
                     required
+                    minLength={2}
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                     className="w-full bg-black/50 border border-zinc-700 rounded-lg px-4 py-3 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
@@ -133,6 +159,7 @@ export default function ContactPage() {
                   <textarea
                     rows={4}
                     required
+                    minLength={5}
                     value={form.message}
                     onChange={(e) => setForm({ ...form, message: e.target.value })}
                     className="w-full bg-black/50 border border-zinc-700 rounded-lg px-4 py-3 text-sm text-white focus:outline-none focus:border-[#D4AF37]"

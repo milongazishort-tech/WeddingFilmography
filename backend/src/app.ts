@@ -7,7 +7,11 @@ import adminAuthRoutes from './routes/admin/auth.routes.js';
 import adminRoutes from './routes/admin/admin.routes.js';
 import publicRoutes from './routes/public.routes.js';
 import roomRoutes from './routes/room.routes.js';
+import localStorageRoutes from './routes/localStorage.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
+import { LOCAL_STORAGE_ROOT } from './services/localStorage.service.js';
+import { R2_CONFIG } from './config/s3.js';
+import path from 'path';
 
 dotenv.config();
 
@@ -39,10 +43,24 @@ app.use(
     origin: process.env.FRONTEND_URL || 'http://localhost:3000',
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key', 'X-Revalidate-Secret']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key', 'X-Revalidate-Secret', 'X-File-Name']
   })
 );
 app.use(cookieParser());
+
+// Local storage fallback (used when Cloudflare R2 is not configured)
+app.use('/api/v1/local-storage', localStorageRoutes);
+app.use(
+  '/media',
+  express.static(path.join(LOCAL_STORAGE_ROOT, R2_CONFIG.publicBucket), {
+    fallthrough: false,
+    maxAge: '7d',
+    setHeaders: (res) => {
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    }
+  })
+);
+
 app.use(express.json());
 
 // Routes

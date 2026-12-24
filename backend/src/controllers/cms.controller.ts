@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
+import path from 'path';
 import { Types } from 'mongoose';
 import {
   Package,
@@ -10,6 +12,7 @@ import {
 } from '../models/index.js';
 import { RevalidationService } from '../services/revalidation.service.js';
 import { StorageService } from '../services/storage.service.js';
+import { R2_CONFIG } from '../config/s3.js';
 import { BadRequestError, NotFoundError } from '../utils/AppError.js';
 
 function extractYoutubeId(url: string): string | null {
@@ -63,10 +66,37 @@ function normalizePackagePayload(body: any) {
   return payload;
 }
 
+function normalizeImageKeyOrUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+
+  try {
+    const parsed = new URL(trimmed);
+    // Google Images redirect / imgres link -> extract actual image URL
+    if (parsed.hostname.includes('google.com')) {
+      const imgUrl = parsed.searchParams.get('imgurl') || parsed.searchParams.get('url');
+      if (imgUrl) return imgUrl;
+    }
+    // Google Drive share link -> direct view URL
+    if (parsed.hostname.includes('drive.google.com')) {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([^/]+)/);
+      const id = fileMatch?.[1] || parsed.searchParams.get('id');
+      if (id) return `https://drive.google.com/uc?export=view&id=${id}`;
+    }
+  } catch {
+    // Not a full URL (e.g. R2 key or /images/... path) — keep as-is
+  }
+
+  return trimmed;
+}
+
 function normalizePortfolioPayload(body: any) {
   const payload: any = { ...body };
   if (payload.media_type) {
     payload.media_type = String(payload.media_type).toLowerCase();
+  }
+  if (payload.media_type === 'photo' && payload.image_key) {
+    payload.image_key = normalizeImageKeyOrUrl(String(payload.image_key));
   }
   if (payload.media_type === 'video' && payload.youtube_url) {
     const extracted = extractYoutubeId(payload.youtube_url);
@@ -158,6 +188,32 @@ export class CmsController {
         updated_at: item.updated_at
       }));
       res.json({ success: true, data: mapped });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  public static async uploadPortfolioImage(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        throw new BadRequestError('Empty image file.');
+      }
+
+      const rawName = String(req.query.filename || req.headers['x-file-name'] || 'photo.jpg');
+      const ext = path.extname(rawName).toLowerCase() || '.jpg';
+      const contentType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0];
+      const key = `public/portfolio/${crypto.randomUUID()}${ext}`;
+
+      await StorageService.uploadBuffer(key, body, contentType, R2_CONFIG.publicBucket);
+
+      res.status(201).json({
+        success: true,
+        data: {
+          image_key: key,
+          image_url: StorageService.getPublicUrl(key)
+        }
+      });
     } catch (err) {
       next(err);
     }

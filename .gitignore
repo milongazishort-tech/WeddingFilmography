@@ -34,3 +34,8 @@ Thumbs.db
 # Vitest / Coverage
 coverage/
 *.lcov
+
+# Local storage fallback uploads
+backend/uploads/
+
+backend/.txt

@@ -10,6 +10,8 @@ interface ContactItem {
   email: string;
   message: string;
   is_read: boolean;
+  reply_message?: string;
+  replied_at?: string;
   created_at: string;
 }
 
@@ -18,6 +20,13 @@ export default function AdminContactsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>(''); // '' | 'true' | 'false'
+
+  // Reply Modal State
+  const [replyTarget, setReplyTarget] = useState<ContactItem | null>(null);
+  const [replySubject, setReplySubject] = useState('Re: Wedding Filmography Inquiry');
+  const [replyMessage, setReplyMessage] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
@@ -62,6 +71,38 @@ export default function AdminContactsPage() {
         ? err.response.data.error.message
         : 'Failed to delete message.';
       alert(msg);
+    }
+  };
+
+  const openReplyModal = (contact: ContactItem) => {
+    setReplyTarget(contact);
+    setReplySubject('Re: Wedding Filmography Inquiry');
+    setReplyMessage('');
+    setReplyError(null);
+  };
+
+  const handleSendReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyTarget) return;
+    setSendingReply(true);
+    setReplyError(null);
+    try {
+      await api.post(`/admin/contacts/${replyTarget._id}/reply`, {
+        subject: replySubject,
+        message: replyMessage
+      });
+      const sentTo = replyTarget.email;
+      setReplyTarget(null);
+      setReplyMessage('');
+      await loadContacts();
+      alert(`Reply sent to ${sentTo}!`);
+    } catch (err: unknown) {
+      const msg = axios.isAxiosError(err) && err.response?.data?.error?.message
+        ? err.response.data.error.message
+        : 'Failed to send reply.';
+      setReplyError(msg);
+    } finally {
+      setSendingReply(false);
     }
   };
 
@@ -144,6 +185,11 @@ export default function AdminContactsPage() {
                       <p className="text-xs text-neutral-300 line-clamp-3 max-w-xl leading-relaxed whitespace-pre-wrap">
                         {c.message}
                       </p>
+                      {c.replied_at && (
+                        <p className="text-[11px] text-emerald-400 mt-1.5 font-mono">
+                          ✓ Replied on {new Date(c.replied_at).toLocaleDateString()}
+                        </p>
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-xs font-mono text-neutral-400">
                       {new Date(c.created_at).toLocaleString()}
@@ -165,12 +211,13 @@ export default function AdminContactsPage() {
                         {c.is_read ? 'Mark Unread' : 'Mark Read'}
                       </button>
 
-                      <a
-                        href={`mailto:${c.email}?subject=Re:%20Wedding%20Filmography%20Inquiry`}
+                      <button
+                        type="button"
+                        onClick={() => openReplyModal(c)}
                         className="bg-amber-400/10 hover:bg-amber-400/20 text-amber-400 border border-amber-400/30 px-2.5 py-1 rounded text-xs transition inline-block"
                       >
                         Reply
-                      </a>
+                      </button>
 
                       <button
                         onClick={() => handleDelete(c._id)}
@@ -186,6 +233,82 @@ export default function AdminContactsPage() {
           </table>
         </div>
       </div>
+
+      {/* Reply Modal */}
+      {replyTarget && (
+        <div className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+              <div>
+                <h3 className="font-serif text-lg text-neutral-100">Reply to {replyTarget.name}</h3>
+                <p className="text-xs text-amber-400 font-mono">{replyTarget.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !sendingReply && setReplyTarget(null)}
+                className="text-neutral-400 text-xl font-bold"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-3 rounded-lg bg-neutral-950 border border-neutral-800 text-xs text-neutral-400 max-h-28 overflow-y-auto whitespace-pre-wrap">
+              <span className="text-[10px] uppercase tracking-wider text-neutral-500 block mb-1">Client Message:</span>
+              {replyTarget.message}
+            </div>
+
+            {replyError && (
+              <div className="p-3 rounded-lg bg-red-950/60 border border-red-500/40 text-red-200 text-xs">
+                {replyError}
+              </div>
+            )}
+
+            <form onSubmit={handleSendReply} className="space-y-3">
+              <div>
+                <label className="block text-xs text-neutral-400 mb-1">Subject</label>
+                <input
+                  type="text"
+                  required
+                  value={replySubject}
+                  onChange={(e) => setReplySubject(e.target.value)}
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-neutral-400 mb-1">Your Reply</label>
+                <textarea
+                  rows={5}
+                  required
+                  minLength={2}
+                  value={replyMessage}
+                  onChange={(e) => setReplyMessage(e.target.value)}
+                  placeholder="Write your reply to the client..."
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2 text-sm text-neutral-100"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={sendingReply}
+                  onClick={() => setReplyTarget(null)}
+                  className="bg-neutral-800 hover:bg-neutral-700 text-neutral-200 px-4 py-2 rounded text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendingReply}
+                  className="bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold px-5 py-2 rounded text-xs disabled:opacity-50"
+                >
+                  {sendingReply ? 'Sending...' : 'Send Reply to Gmail'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -44,19 +44,19 @@ export default function AboutPage() {
       name: 'Milon Gazi',
       role: 'Founder & Chief Creative Director',
       bio: 'Visionary filmmaker and master visual storyteller dedicated to elevating Bangladeshi wedding cinema to international standards.',
-      image: '/images/packages/pkg-imperial-signature.jpg'
+      image: '/images/packages/pkg-royal-package.jpg'
     },
     {
       name: 'Rahat Chowdhury',
       role: 'Lead Cinematographer & Drone Ace',
       bio: 'Multi-angle motion specialist with expertise in gimbal movement, drone tracking, and Hollywood-grade lighting setups.',
-      image: '/images/packages/pkg-gold.jpg'
+      image: '/images/packages/pkg-gold-package.jpg'
     },
     {
       name: 'Nusrat Jahan',
       role: 'Head of Stills & Editorial Photography',
       bio: 'Fashion and documentary portrait photographer capturing soulful expressions, bridal couture details, and candid family bonds.',
-      image: '/images/packages/pkg-silver.jpg'
+      image: '/images/packages/pkg-silver-package.jpg'
     }
   ];
 
@@ -114,7 +114,7 @@ export default function AboutPage() {
 
           <div className="relative rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl bg-[#141414] aspect-[4/3]">
             <Image
-              src="/images/packages/pkg-platinum.jpg"
+              src="/images/packages/pkg-platinum-package.jpg"
               alt="Cinematic Wedding Couple Portrait"
               fill
               className="object-cover hover:scale-105 transition-transform duration-700"

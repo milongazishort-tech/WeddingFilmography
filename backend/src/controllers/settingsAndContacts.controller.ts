@@ -274,6 +274,59 @@ export class SettingsAndContactsController {
     }
   }
 
+  public static async replyContact(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const contact = await ContactMessage.findById(req.params.id as string);
+      if (!contact) throw new NotFoundError('Contact inquiry');
+
+      const replyText = String(req.body?.message || '').trim();
+      if (replyText.length < 2) {
+        throw new BadRequestError('Reply message must be at least 2 characters.');
+      }
+
+      const subject = String(req.body?.subject || '').trim() || 'Re: Wedding Filmography Inquiry';
+      const escapeHtml = (s: string) =>
+        s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
+
+      const html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #222; max-width: 600px;">
+          <h2 style="color: #D4AF37; margin-bottom: 12px;">Wedding Filmography</h2>
+          <p>Dear ${escapeHtml(contact.name)},</p>
+          <p>${escapeHtml(replyText)}</p>
+          <hr style="border: none; border-top: 1px solid #e5e5e5; margin: 20px 0;" />
+          <p style="font-size: 12px; color: #666;">
+            <strong>Your original message:</strong><br/>
+            ${escapeHtml(contact.message)}
+          </p>
+        </div>
+      `;
+
+      const result = await EmailService.sendEmailDetailed({
+        emailType: 'contact_reply',
+        recipient: contact.email,
+        subject,
+        html
+      });
+
+      if (!result.success) {
+        throw new BadRequestError(`Failed to send email: ${result.error || 'Unknown SMTP error'}`);
+      }
+
+      contact.is_read = true;
+      contact.reply_message = replyText;
+      contact.replied_at = new Date();
+      await contact.save();
+
+      res.json({
+        success: true,
+        message: `Reply sent to ${contact.email}.`,
+        data: contact
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   public static async deleteContact(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const contact = await ContactMessage.findByIdAndDelete(req.params.id as string);

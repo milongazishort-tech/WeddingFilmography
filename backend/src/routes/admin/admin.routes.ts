@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { AdminOperationsController } from '../../controllers/adminOperations.controller.js';
 import { CmsController } from '../../controllers/cms.controller.js';
 import { RoomController } from '../../controllers/room.controller.js';
@@ -30,12 +30,16 @@ router.delete('/payment-methods/:id', SettingsAndContactsController.deletePaymen
 // Contact Inquiries
 router.get('/contacts', SettingsAndContactsController.getContacts);
 router.patch('/contacts/:id/read', SettingsAndContactsController.toggleContactRead);
+router.post('/contacts/:id/reply', SettingsAndContactsController.replyContact);
 router.delete('/contacts/:id', SettingsAndContactsController.deleteContact);
 
 // Photo Selection Rooms & Uploads
 router.post('/rooms', RoomController.createRoom);
 router.get('/rooms', RoomController.getRooms);
 router.get('/rooms/:id', RoomController.getRoomById);
+router.patch('/rooms/:id', RoomController.updateRoom);
+router.get('/rooms/:id/selected-photos', RoomController.getSelectedPhotos);
+router.get('/rooms/:id/photos/:photoId/download', RoomController.downloadOriginalPhoto);
 router.post('/rooms/:id/photos/presign', RoomController.getPresignedUrls);
 router.post('/rooms/:id/photos/uploaded', RoomController.confirmUploadedPhotos);
 router.get('/rooms/:id/watermark-status', RoomController.getWatermarkStatus);
@@ -66,6 +70,11 @@ router.delete('/cms/packages/:id', CmsController.deletePackage);
 
 // CMS Management - Portfolio
 router.get('/cms/portfolio', CmsController.getPortfolio);
+router.post(
+  '/cms/portfolio/upload',
+  express.raw({ type: () => true, limit: '20mb' }),
+  CmsController.uploadPortfolioImage
+);
 router.post('/cms/portfolio', CmsController.createPortfolioItem);
 router.put('/cms/portfolio/:id', CmsController.updatePortfolioItem);
 router.patch('/cms/portfolio/:id', CmsController.updatePortfolioItem);

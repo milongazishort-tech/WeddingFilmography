@@ -22,9 +22,20 @@ export const roomAuth = async (req: Request, res: Response, next: NextFunction):
       throw new NotFoundError('Photo selection room');
     }
 
-    // Check expiration
-    if (room.expiry_date && new Date(room.expiry_date) < new Date()) {
-      throw new ForbiddenError('This photo selection room has expired.');
+    // Check expiration (treat date-only midnight timestamps as end of that UTC day)
+    if (room.expiry_date) {
+      const expiry = new Date(room.expiry_date);
+      if (
+        expiry.getUTCHours() === 0 &&
+        expiry.getUTCMinutes() === 0 &&
+        expiry.getUTCSeconds() === 0 &&
+        expiry.getUTCMilliseconds() === 0
+      ) {
+        expiry.setUTCHours(23, 59, 59, 999);
+      }
+      if (expiry < new Date()) {
+        throw new ForbiddenError('This photo selection room has expired.');
+      }
     }
 
     // Check password protection
